@@ -22,7 +22,7 @@
   "guide.next": "Next tab (Shift for previous)",
   "guide.jump": "Jump to a tab",
   "guide.notes": "All notes, including closed ones",
-  "guide.zoom": "Text size bigger / smaller / reset",
+  "guide.zoom": "Text size bigger / smaller / reset (zoom on a drawing)",
   "guide.save": "Save now (it also autosaves)",
   "guide.settings": "Settings",
   "guide.guide": "This guide",
@@ -52,5 +52,7 @@
   "theme": "Theme",
   "theme.auto": "Omarchy",
   "theme.dark": "Dark",
-  "theme.light": "Light"
+  "theme.light": "Light",
+  "guide.panKey": "Scroll / middle-drag",
+  "guide.pan": "Move around a drawing; Ctrl+scroll or pinch zooms"
 }

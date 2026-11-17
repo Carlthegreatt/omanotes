@@ -400,6 +400,8 @@ Item {
     if (isDraw(tab)) {
       if (!tab.strokes) tab.strokes = parseSvg(tab.text)
       strokes = tab.strokes
+      var v = tab.view || { s: 1, x: 0, y: 0 }
+      setView(v.s, v.x, v.y)
       undoStack = []; redoStack = []
       loadingText = true
       editor.text = ""
@@ -526,6 +528,27 @@ Item {
   readonly property var penColors: ["ink", "accent", "#e06c75", "#e5a05b", "#e5c07b", "#98c379", "#61afef", "#c678dd"]
   property int drawWidth: 3
   property var liveStroke: null
+  // Zoom and pan of the pad: screen = stroke point * viewScale + pan. Kept per
+  // tab while the shell runs; the saved strokes never change.
+  property real viewScale: 1
+  property real panX: 0
+  property real panY: 0
+  readonly property real minZoom: 0.25
+  readonly property real maxZoom: 4
+
+  function setView(scale, x, y) {
+    viewScale = scale; panX = x; panY = y
+    if (isDraw(tabs[current])) tabs[current].view = { s: scale, x: x, y: y }
+  }
+  function panBy(dx, dy) { setView(viewScale, panX + dx, panY + dy) }
+  // Zooms by `factor`, keeping the pad point (x, y) under the pointer still.
+  function zoomAt(x, y, factor) {
+    var ns = Math.max(minZoom, Math.min(maxZoom, viewScale * factor))
+    var f = ns / viewScale
+    setView(ns, x - (x - panX) * f, y - (y - panY) * f)
+  }
+  function zoomStep(dir) { zoomAt(pad.width / 2, pad.height / 2, dir > 0 ? 1.25 : 0.8) }
+  function resetView() { setView(1, 0, 0) }
   property var gestureStart: null
 
   function strokeColor(s) { return s.c === "accent" ? Color.accent : s.c === "ink" ? root.fgColor : s.c }
@@ -550,6 +573,7 @@ Item {
     liveStroke = null
     paletteOpen = false
     if (drawTool === "eraser") { eraseAt(x, y); return }
+    if (drawTool !== "pen") return
     x = Math.round(x * 10) / 10; y = Math.round(y * 10) / 10
     liveStroke = { c: drawColor, w: drawWidth, pts: [x, y, x, y] } // a tap leaves a dot
     live.requestPaint()
@@ -559,7 +583,7 @@ Item {
     if (drawTool === "eraser") { eraseAt(x, y); return }
     if (!liveStroke) return
     var p = liveStroke.pts
-    if (Math.abs(x - p[p.length - 2]) + Math.abs(y - p[p.length - 1]) < 1.5) return
+    if (Math.abs(x - p[p.length - 2]) + Math.abs(y - p[p.length - 1]) < 1.5 / viewScale) return
     p.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10)
     live.requestPaint()
   }
@@ -575,7 +599,7 @@ Item {
   // The eraser removes whole strokes it touches.
   function eraseAt(x, y) {
     var next = strokes.filter(function(s) {
-      var r = s.w / 2 + 6
+      var r = s.w / 2 + 6 / viewScale
       for (var i = 0; i < s.pts.length; i += 2)
         if (Math.abs(s.pts[i] - x) < r && Math.abs(s.pts[i + 1] - y) < r) return false
       return true
@@ -602,18 +626,20 @@ Item {
 
   function svgText(list) {
     if (!list.length) return ""
-    var w = 0, h = 0, body = ""
+    var x0 = Infinity, y0 = Infinity, w = 0, h = 0, body = ""
     for (var i = 0; i < list.length; i++) {
       var s = list[i], pairs = []
       for (var j = 0; j < s.pts.length; j += 2) {
+        x0 = Math.min(x0, s.pts[j] - s.w); y0 = Math.min(y0, s.pts[j + 1] - s.w)
         w = Math.max(w, s.pts[j] + s.w); h = Math.max(h, s.pts[j + 1] + s.w)
         pairs.push(s.pts[j] + "," + s.pts[j + 1])
       }
       body += '<polyline class="' + (s.c.charAt(0) === "#" ? "pen" : s.c) + '" stroke="' + strokeColor(s) + '" stroke-width="' + s.w + '" points="' + pairs.join(" ") + '"/>\n'
     }
-    w = Math.ceil(w + 8); h = Math.ceil(h + 8)
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">\n'
-      + '<rect width="100%" height="100%" fill="' + root.bgColor + '"/>\n'
+    x0 = Math.floor(Math.min(0, x0 - 8)); y0 = Math.floor(Math.min(0, y0 - 8))
+    w = Math.ceil(w + 8) - x0; h = Math.ceil(h + 8) - y0
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="' + x0 + ' ' + y0 + ' ' + w + ' ' + h + '">\n'
+      + '<rect x="' + x0 + '" y="' + y0 + '" width="' + w + '" height="' + h + '" fill="' + root.bgColor + '"/>\n'
       + '<g fill="none" stroke-linecap="round" stroke-linejoin="round">\n' + body + '</g>\n</svg>\n'
   }
 
@@ -785,9 +811,9 @@ Item {
     else if (ctrl && event.key === Qt.Key_O) root.showNotes()
     else if (event.key === Qt.Key_F1) { root.settingsOpen = false; root.modal = root.modal === "guide" ? "" : "guide" }
     else if (ctrl && event.key === Qt.Key_Comma) { root.modal = ""; root.settingsOpen = !root.settingsOpen }
-    else if (ctrl && (event.key === Qt.Key_Equal || event.key === Qt.Key_Plus)) root.setFontSize(root.settings.fontSize + 1)
-    else if (ctrl && event.key === Qt.Key_Minus) root.setFontSize(root.settings.fontSize - 1)
-    else if (ctrl && event.key === Qt.Key_0) root.setSetting("fontSize", root.defaults.fontSize)
+    else if (ctrl && (event.key === Qt.Key_Equal || event.key === Qt.Key_Plus)) { if (root.drawing) root.zoomStep(1); else root.setFontSize(root.settings.fontSize + 1) }
+    else if (ctrl && event.key === Qt.Key_Minus) { if (root.drawing) root.zoomStep(-1); else root.setFontSize(root.settings.fontSize - 1) }
+    else if (ctrl && event.key === Qt.Key_0) { if (root.drawing) root.resetView(); else root.setSetting("fontSize", root.defaults.fontSize) }
     else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_PageDown))
       root.selectTab((root.current + 1) % root.tabs.length)
     else if (ctrl && (event.key === Qt.Key_Backtab || event.key === Qt.Key_PageUp))
@@ -801,7 +827,7 @@ Item {
   // ---- Guide (F1) ---------------------------------------------------------
   readonly property var guideRows: [
     ["Super+Z", "guide.toggle"], ["Esc", "guide.hide"],
-    ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"], ["Ctrl+D", "guide.draw"],
+    ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"], ["Ctrl+D", "guide.draw"], ["guide.panKey", "guide.pan"],
     ["Ctrl+Tab", "guide.next"], ["Ctrl+1–9", "guide.jump"], ["Ctrl+O", "guide.notes"],
     ["Ctrl+= / − / 0", "guide.zoom"], ["Ctrl+S", "guide.save"], ["Ctrl+,", "guide.settings"], ["F1", "guide.guide"],
     ["Ctrl+Z / Ctrl+Shift+Z", "guide.undo"], ["Ctrl+B / Ctrl+I", "guide.boldItalic"], ["guide.ctrlClickKey", "guide.ctrlClick"],
@@ -933,18 +959,21 @@ Item {
         anchors.fill: parent
         visible: root.settings.dots
         property color dotColor: root.tint(0.14)
-        property real step: lineProbe.step
-        property real originX: flick.x
-        property real originY: flick.y + lineProbe.first.y + lineProbe.first.height + 2 - flick.contentY
+        property real step: root.drawing ? lineProbe.step * root.viewScale : lineProbe.step
+        property real originX: root.drawing ? pad.x + root.panX : flick.x
+        property real originY: root.drawing ? pad.y + root.panY : flick.y + lineProbe.first.y + lineProbe.first.height + 2 - flick.contentY
         onDotColorChanged: requestPaint()
         onStepChanged: requestPaint()
         onOriginYChanged: requestPaint()
+        onOriginXChanged: requestPaint()
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         onPaint: {
           var ctx = getContext("2d")
           ctx.reset()
           ctx.fillStyle = dotColor
+          var step = dots.step
+          while (step < 10) step *= 2 // zoomed out: every other dot, still on the grid
           var x0 = originX - Math.floor((originX - 6) / step) * step
           var y0 = originY - Math.floor((originY - 6) / step) * step
           for (var x = x0; x < width - 6; x += step)
@@ -1127,6 +1156,8 @@ Item {
           property color ink: root.fgColor  // repaint when the theme or mode changes
           property color accent: Color.accent
           property var list: root.strokes
+          property var view: [root.viewScale, root.panX, root.panY]
+          onViewChanged: { requestPaint(); live.requestPaint() }
           onInkChanged: requestPaint()
           onAccentChanged: requestPaint()
           onListChanged: requestPaint()
@@ -1135,6 +1166,7 @@ Item {
             var ctx = getContext("2d")
             ctx.reset()
             ctx.lineCap = "round"; ctx.lineJoin = "round"
+            ctx.translate(root.panX, root.panY); ctx.scale(root.viewScale, root.viewScale)
             for (var i = 0; i < list.length; i++) root.paintStroke(ctx, list[i])
           }
           // The finished stroke is now on this canvas; drop the live copy.
@@ -1147,21 +1179,43 @@ Item {
             var ctx = getContext("2d")
             ctx.reset()
             ctx.lineCap = "round"; ctx.lineJoin = "round"
+            ctx.translate(root.panX, root.panY); ctx.scale(root.viewScale, root.viewScale)
             if (root.liveStroke) root.paintStroke(ctx, root.liveStroke)
           }
         }
         MouseArea {
           id: padMouse
           anchors.fill: parent
-          acceptedButtons: Qt.LeftButton | Qt.RightButton
-          cursorShape: Qt.CrossCursor
+          acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+          property bool panning: false
+          property real lastX: 0
+          property real lastY: 0
+          cursorShape: panning ? Qt.ClosedHandCursor : root.drawTool === "hand" ? Qt.OpenHandCursor : Qt.CrossCursor
           onPressed: function(m) {
             pad.forceActiveFocus()
             if (m.button === Qt.RightButton) root.setSetting("toolbar", true)
-            else root.penDown(m.x, m.y)
+            else if (m.button === Qt.MiddleButton || root.drawTool === "hand") { panning = true; lastX = m.x; lastY = m.y }
+            else root.penDown((m.x - root.panX) / root.viewScale, (m.y - root.panY) / root.viewScale)
           }
-          onPositionChanged: function(m) { if (pressedButtons & Qt.LeftButton) root.penMove(m.x, m.y) }
-          onReleased: function(m) { if (m.button === Qt.LeftButton) root.penUp() }
+          onPositionChanged: function(m) {
+            if (panning) { root.panBy(m.x - lastX, m.y - lastY); lastX = m.x; lastY = m.y }
+            else if (pressedButtons & Qt.LeftButton) root.penMove((m.x - root.panX) / root.viewScale, (m.y - root.panY) / root.viewScale)
+          }
+          onReleased: function(m) {
+            if (panning) panning = false
+            else if (m.button === Qt.LeftButton) root.penUp()
+          }
+          onWheel: function(w) {
+            if (w.modifiers & Qt.ControlModifier) root.zoomAt(w.x, w.y, Math.pow(1.0015, w.angleDelta.y))
+            else if (w.pixelDelta.x || w.pixelDelta.y) root.panBy(w.pixelDelta.x, w.pixelDelta.y)
+            else root.panBy(w.angleDelta.x / 2, w.angleDelta.y / 2)
+          }
+        }
+        PinchHandler {
+          target: null
+          property real last: 1
+          onActiveChanged: last = 1
+          onActiveScaleChanged: { root.zoomAt(centroid.position.x, centroid.position.y, activeScale / last); last = activeScale }
         }
       }
 
@@ -1186,7 +1240,7 @@ Item {
         // laid-out row, so nothing depends on itself.
         readonly property real avail: card.width - 2 * root.pad - 12
         readonly property bool showClipboard: !root.drawing && avail >= 438   // 12 buttons, 4 dividers, size label
-        readonly property bool compact: !root.drawing && !showClipboard && avail < 339
+        readonly property bool compact: root.drawing ? avail < 420 : !showClipboard && avail < 339   // drawing: 12 buttons, zoom label, 4 dividers
         anchors { bottom: parent.bottom; bottomMargin: 12; horizontalCenter: parent.horizontalCenter }
         width: formatRow.width + 12
         height: formatRow.height + 8
@@ -1206,6 +1260,7 @@ Item {
             // Drawing tabs: pen, eraser, colour (ink or accent), pen size, clear.
             FmtButton { visible: root.drawing; glyph: "󰏫"; active: root.drawTool === "pen"; onClicked: root.drawTool = "pen" }
             FmtButton { visible: root.drawing; glyph: "󰇾"; active: root.drawTool === "eraser"; onClicked: root.drawTool = "eraser" }
+            FmtButton { visible: root.drawing; glyph: "󰆾"; active: root.drawTool === "hand"; onClicked: root.drawTool = "hand" }
             FmtSeparator { visible: root.drawing }
             FmtButton {
               visible: root.drawing
@@ -1218,6 +1273,22 @@ Item {
               onClicked: { root.drawWidth = root.drawWidth === 3 ? 6 : root.drawWidth === 6 ? 12 : 3; root.drawTool = "pen" }
               Rectangle { anchors.centerIn: parent; width: root.drawWidth + 2; height: width; radius: width / 2; color: root.mutedColor }
             }
+            FmtSeparator { visible: root.drawing }
+            FmtButton { visible: root.drawing; glyph: "−"; enabled: root.viewScale > root.minZoom; onClicked: root.zoomStep(-1) }
+            FmtButton {
+              visible: root.drawing
+              width: formatBar.compact ? 38 : 44
+              onClicked: root.resetView()
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: Math.round(root.viewScale * 100) + "%"
+                color: Color.accent
+                font.family: root.fontFamily
+                font.pixelSize: 11
+              }
+            }
+            FmtButton { visible: root.drawing; glyph: "+"; enabled: root.viewScale < root.maxZoom; onClicked: root.zoomStep(1) }
             FmtSeparator { visible: root.drawing }
             FmtButton { visible: root.drawing; glyph: "󰧧"; enabled: root.strokes.length > 0; onClicked: root.clearDrawing() }
             FmtButton { visible: !root.drawing; glyph: "B"; bold: true; active: editor.cursorSelection.font.bold; onClicked: root.toggleFont("bold") }
@@ -1537,7 +1608,7 @@ Item {
     property bool strike: false
     signal clicked()
     width: formatBar.compact ? 24 : 28
-    height: width
+    height: formatBar.compact ? 24 : 28
     radius: Math.min(6, root.radius)
     opacity: enabled ? 1 : 0.35
     color: active ? root.tint(0.12) : (tbMouse.containsMouse ? root.tint(0.07) : "transparent")

@@ -11,8 +11,8 @@ other windows on every workspace, and leaves the apps behind it clickable.
   the notch again.
 - **Drawing tabs.** Ctrl+D turns an empty tab into a drawing pad (or back
   into a note). The format bar then holds pen, eraser, a colour palette (ink
-  and accent follow the theme, plus six fixed colours), pen size and clear.
-  Each drawing is saved as an `.svg` you can open anywhere.
+  and accent follow the theme, plus six fixed colours), pen size, a hand tool, zoom and clear. Scroll or middle-drag to move
+  around, Ctrl+scroll or pinch to zoom. Each drawing is saved as an `.svg` you can open anywhere.
 - **Omarchy, dark or light.** Follows your Omarchy theme by default; Settings
   can switch it to a fixed dark or light look.
 - **Saved as you type.** Each note is a Markdown file in
@@ -69,7 +69,8 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 | Ctrl+D               | Empty tab: note ⇄ drawing (a tab with content opens a new one) |
 | Ctrl+Tab, Ctrl+1–9   | Switch tabs                               |
 | Ctrl+O               | All notes, including closed ones          |
-| Ctrl+= / − / 0       | Text size bigger / smaller / reset        |
+| Ctrl+= / − / 0       | Text size bigger / smaller / reset (zoom on a drawing) |
+| Scroll / middle-drag | Move around a drawing (Ctrl+scroll or pinch zooms) |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo                              |
 | Ctrl+B / Ctrl+I      | Bold / italic                             |
 | Ctrl+click a link    | Open it                                   |
@@ -117,8 +118,8 @@ it's rebuilt.
 - Notes are Markdown, so text colours and fonts per word aren't available;
   bold, italic, strikethrough, links and images are.
 - After a save, a literal `*word*` typed as text reads back as italic.
-- The eraser removes whole strokes, and a drawing doesn't scroll: it's the
-  size of the window.
+- The eraser removes whole strokes. Zoom and position aren't saved: a drawing
+  reopens at 100% after a shell restart.
 - Closed notes stay in `.trash` until you empty it yourself.
 - Typing in the third of a second before a shutdown or shell restart may not
   be saved.
