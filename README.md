@@ -7,7 +7,8 @@ other windows on every workspace, and leaves the apps behind it clickable.
 
 - **Formatting without clutter.** Right-click the notch for a format bar:
   undo, redo, bold, italic, strikethrough, clear, cut, copy, paste, insert
-  image and text size. It stays until you right-click the notch again.
+  image and text size, docked at the bottom. It stays until you right-click
+  the notch again.
 - **Saved as you type.** Each tab is a Markdown file in
   `~/Documents/Notes/Scratchpad`, named after its first line (kept short) and written a
   third of a second after you stop typing. Every save goes to disk in one

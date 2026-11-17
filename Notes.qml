@@ -821,8 +821,8 @@ Item {
       // ---- Editor ----
       Flickable {
         id: flick
-        anchors { top: formatBar.visible ? formatBar.bottom : topBar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom
-                  leftMargin: root.pad; rightMargin: root.pad; topMargin: 14; bottomMargin: root.pad }
+        anchors { top: topBar.bottom; left: parent.left; right: parent.right; bottom: formatBar.visible ? formatBar.top : parent.bottom
+                  leftMargin: root.pad; rightMargin: root.pad; topMargin: 14; bottomMargin: formatBar.visible ? 10 : root.pad }
         contentWidth: width
         contentHeight: editor.contentHeight
         clip: true
@@ -913,7 +913,7 @@ Item {
       // Only shown when something is wrong.
       Text {
         visible: root.saveError !== ""
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: root.pad; rightMargin: root.pad; bottomMargin: 6 }
+        anchors { left: parent.left; right: parent.right; bottom: formatBar.visible ? formatBar.top : parent.bottom; leftMargin: root.pad; rightMargin: root.pad; bottomMargin: 6 }
         elide: Text.ElideRight
         textFormat: Text.PlainText
         text: root.saveError
@@ -922,12 +922,12 @@ Item {
         font.pixelSize: 11
       }
 
-      // ---- Format bar: a centred pill under the tabs; right-click the notch to show or hide ----
+      // ---- Format bar: a centred pill at the bottom; right-click the notch to show or hide ----
       Rectangle {
         id: formatBar
         visible: root.settings.toolbar
         readonly property real avail: card.width - 2 * root.pad
-        anchors { top: topBar.bottom; topMargin: 8; horizontalCenter: parent.horizontalCenter }
+        anchors { bottom: parent.bottom; bottomMargin: 12; horizontalCenter: parent.horizontalCenter }
         width: formatRow.width + 12
         height: formatRow.height + 8
         radius: Math.min(10, root.radius)
