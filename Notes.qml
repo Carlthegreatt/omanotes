@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import QtQuick.Dialogs
 import qs.Commons
 import qs.Commons as Commons
 
@@ -10,6 +11,10 @@ import qs.Commons as Commons
 // atomically a moment after each keystroke; tab order, window geometry and
 // settings live in .scratchpad.json beside them. The window itself is a
 // floating, pinned Hyprland window (rule in ~/.config/hypr/looknfeel.lua).
+// The editor shows Markdown formatted (bold, italic, strikethrough, links,
+// images) and saves it back as Markdown, one paragraph per line. It edits
+// rich text; a hidden converter with a proportional font turns that into
+// Markdown, because Qt writes any monospace text (the theme font) as code.
 Item {
   id: root
 
@@ -24,13 +29,15 @@ Item {
   readonly property string legacyPath: home + "/.local/state/omarchy/carl.notes.json"
 
   // x/y < 0 means "centre on the screen".
-  readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, dots: true, x: -1, y: -1, w: 760, h: 480 })
+  readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, dots: true, toolbar: false, x: -1, y: -1, w: 760, h: 480 })
   readonly property int minW: 360
   readonly property int pad: 28     // one inset for tabs, text and the dot grid, on every side
   readonly property int minH: 220
 
-  // Tabs are { file, text, cursor, dirty }. The array is reassigned when tabs
-  // are added or removed; text edits mutate in place and bump `revision`.
+  // Tabs are { file, text, cursor, dirty, onDisk, md }. `text` is Markdown
+  // (md: true), or a plain note from before formatting (md: false) that is
+  // converted the first time it's shown. The array is reassigned when tabs are
+  // added or removed; text edits mutate in place and bump `revision`.
   property var tabs: []
   property int current: 0
   property var settings: defaults
@@ -46,6 +53,9 @@ Item {
   property var noteEntries: []      // for the notes list: { name, path, trashed, tabIndex }
   readonly property bool isSaved: loaded && saveError === "" && pendingWrites === 0 && !saveTimer.running
   property int confirmCloseIndex: -1
+  property bool editorDirty: false  // the editor changed since its text was last copied into the tab
+  property bool loadingText: false  // set while showCurrent() fills the editor
+
 
   readonly property int radius: settings.radius
   readonly property string fontFamily: Style.font.family
@@ -62,6 +72,7 @@ Item {
       var m = JSON.parse(payloadJson || "{}").modal
       if (m === "notes") showNotes()
       else if (m === "guide") { settingsOpen = false; modal = "guide" }
+      else if (m === "format") setSetting("toolbar", true)
     } catch (e) {}
     if (mapped) return
     placeProc.command = ["hyprctl", "eval", placementLua()]
@@ -146,12 +157,89 @@ Item {
 
   Component { id: rmComp; Process {} }
 
+  // ---- Markdown ------------------------------------------------------------
+  // The editor writes Markdown one block at a time: Qt's own writer drops empty
+  // paragraphs, so a blank line is saved as "&nbsp;" and survives a reload.
+  TextEdit { id: conv; visible: false; textFormat: TextEdit.RichText; font.family: "sans-serif" }
+
+  // Fonts come from the editor, never from the document: a font name left in
+  // the HTML would show the wrong font, or make the writer emit code spans.
+  function cleanHtml(html) { return html.replace(/<body[^>]*>/, "<body>").replace(/font-family:[^;"]*;?/g, "") }
+
+  // Qt draws links dark blue; show them in the theme accent instead (Markdown doesn't keep colours).
+  function themeLinks(html) { return html.replace(/(<a [^>]*>\s*<span style="[^"]*?)color:#[0-9a-fA-F]{6}/g, "$1color:" + Color.accent) }
+
+  function markdownToHtml(md) {
+    conv.textFormat = TextEdit.MarkdownText
+    conv.text = md
+    conv.textFormat = TextEdit.RichText
+    var html = cleanHtml(conv.text)
+    conv.text = ""
+    return html
+  }
+
+  function serialize() {
+    conv.textFormat = TextEdit.RichText
+    conv.text = cleanHtml(editor.text)
+    conv.textFormat = TextEdit.MarkdownText
+    var plain = conv.getText(0, conv.length), out = [], start = 0
+    var blocks = plain.split(" ")
+    for (var i = 0; i < blocks.length; i++) {
+      var end = start + blocks[i].length
+      out.push(blocks[i].replace(/ /g, "").trim() === "" ? "&nbsp;" : conv.getFormattedText(start, end).replace(/\s+$/, ""))
+      start = end + 1
+    }
+    conv.textFormat = TextEdit.RichText
+    conv.text = ""
+    while (out.length && out[out.length - 1] === "&nbsp;") out.pop()
+    return out.length ? out.join("\n\n") + "\n" : ""
+  }
+
+  function escapeHtml(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;") }
+
+  // A note from before formatting: every line becomes its own paragraph and
+  // characters Markdown would treat as formatting are escaped.
+  function plainToMarkdown(text) {
+    return String(text || "").split("\n").map(function(line) {
+      return line.trim() === "" ? "&nbsp;" : line.replace(/([\\`*_{}\[\]<>()#+\-.!|~])/g, "\\$1")
+    }).join("\n\n").replace(/(\n\n&nbsp;)+$/, "") + "\n"
+  }
+
+  // First line of a note as plain text, for tab titles and file names.
+  function firstLine(index) {
+    revision // dependency
+    var tab = tabs[index]
+    if (!tab) return ""
+    if (index === current && loaded) {
+      var blocks = editor.getText(0, Math.min(editor.length, 400)).split(" ")
+      for (var b = 0; b < blocks.length; b++) {
+        var t = blocks[b].replace(/[ ￼]/g, "").trim()
+        if (t) return t
+      }
+      return ""
+    }
+    return markdownFirstLine(tab.md ? tab.text : plainToMarkdown(tab.text))
+  }
+
+  function markdownFirstLine(md) {
+    var lines = String(md || "").split("\n")
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].replace(/&nbsp;/g, "").replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(#+|[-*+]|\d+\.)\s+/, "")
+        .replace(/(\*\*|__|~~|\*|_|`)/g, "").replace(/\\(.)/g, "$1").trim()
+      if (line) return line
+    }
+    return ""
+  }
+
   // The file is named after the note's first line, made safe for a file name.
-  function baseName(text) {
-    var lines = String(text || "").split("\n"), line = ""
-    for (var i = 0; i < lines.length && !line; i++) line = lines[i].replace(/^#+\s*/, "").trim()
-    line = line.replace(/[\/\\:*?"<>|\x00-\x1f]/g, "").replace(/^\.+/, "").replace(/\s+/g, " ").trim()
-    if (line.length > 60) line = line.slice(0, 60).trim()
+  function baseName(line) {
+    line = String(line || "").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "").replace(/^\.+/, "").replace(/\s+/g, " ").trim()
+    // Keep names short: cut at the last word break before 32 characters.
+    if (line.length > 32) {
+      var cutAt = line.lastIndexOf(" ", 32)
+      line = line.slice(0, cutAt > 12 ? cutAt : 32).trim()
+    }
     return line || strings.t("untitled")
   }
 
@@ -166,8 +254,8 @@ Item {
   }
 
   function makeTab(text) {
-    var tab = { file: "", text: text || "", cursor: 0, dirty: !!text, onDisk: false }
-    tab.file = uniqueName(baseName(tab.text), -1, tabs)
+    var tab = { file: "", text: text || "", cursor: 0, dirty: !!text, onDisk: false, md: true }
+    tab.file = uniqueName(baseName(markdownFirstLine(tab.text)), -1, tabs)
     return tab
   }
 
@@ -209,16 +297,17 @@ Item {
         writeFile(indexPath + ".corrupt-" + Date.now(), raw)
       }
     }
-    var add = function(file, cursor) {
+    var add = function(file, cursor, md) {
       // Only plain names inside the folder; never follow a path out of it.
       if (!file || file.indexOf("/") >= 0 || seen[file]) return
       seen[file] = true
-      list.push({ file: file, text: readFile(notesDir + "/" + file), cursor: cursor | 0, dirty: false, onDisk: !!onDisk[file] })
+      list.push({ file: file, text: readFile(notesDir + "/" + file), cursor: cursor | 0, dirty: false, onDisk: !!onDisk[file], md: md })
     }
+    // Notes listed without `md` were saved before formatting existed: plain text.
     if (parsed && Array.isArray(parsed.tabs))
-      for (var i = 0; i < parsed.tabs.length; i++) if (parsed.tabs[i]) add(String(parsed.tabs[i].file || ""), parsed.tabs[i].cursor)
+      for (var i = 0; i < parsed.tabs.length; i++) if (parsed.tabs[i]) add(String(parsed.tabs[i].file || ""), parsed.tabs[i].cursor, parsed.tabs[i].md === true)
     // Notes on disk the index doesn't list (index lost, or a file dropped in) still open as tabs.
-    for (var k = 0; k < filesOnDisk.length; k++) add(filesOnDisk[k], 0)
+    for (var k = 0; k < filesOnDisk.length; k++) add(filesOnDisk[k], 0, true)
 
     // First run only (no index, no notes yet): bring over the old single-file store.
     if (!parsed && list.length === 0) {
@@ -226,7 +315,7 @@ Item {
         var legacy = JSON.parse(readFile(legacyPath))
         for (var j = 0; legacy && Array.isArray(legacy.tabs) && j < legacy.tabs.length; j++) {
           var text = String((legacy.tabs[j] && legacy.tabs[j].text) || "")
-          if (text) list.push({ file: "note-migrated-" + (j + 1) + ".md", text: text, cursor: 0, dirty: true, onDisk: false })
+          if (text) list.push({ file: "note-migrated-" + (j + 1) + ".md", text: text, cursor: 0, dirty: true, onDisk: false, md: false })
         }
         parsed = { current: legacy.current, settings: legacy.settings }
       } catch (e) {}
@@ -240,15 +329,25 @@ Item {
     save()
   }
 
+  // Copy the editor's Markdown into the current tab (only when it changed).
+  function syncCurrent() {
+    if (!loaded || !editorDirty || !tabs[current]) return
+    editorDirty = false
+    var md = serialize()
+    if (md !== tabs[current].text) { tabs[current].text = md; tabs[current].dirty = true }
+    tabs[current].md = true
+  }
+
   function save() {
     saveTimer.stop()
     if (!loaded) return
+    syncCurrent()
     saveError = ""
     var index = []
     var renamed = false
     for (var i = 0; i < tabs.length; i++) {
       var tab = tabs[i], old = null
-      var want = uniqueName(baseName(tab.text), i, tabs)
+      var want = uniqueName(baseName(firstLine(i)), i, tabs)
       if (want !== tab.file) {
         // A rename that only changes letter case writes in place, so the old copy isn't deleted.
         if (tab.onDisk && want.toLowerCase() !== tab.file.toLowerCase()) old = notesDir + "/" + tab.file
@@ -261,7 +360,7 @@ Item {
         tab.dirty = false
         tab.onDisk = true
       }
-      index.push({ file: tab.file, cursor: i === current ? editor.cursorPosition : tab.cursor })
+      index.push({ file: tab.file, cursor: i === current ? editor.cursorPosition : tab.cursor, md: tab.md })
     }
     if (renamed) revision++
     writeFile(indexPath, JSON.stringify({ tabs: index, current: current, settings: settings }, null, 2) + "\n")
@@ -273,23 +372,31 @@ Item {
 
   // ---- Tabs --------------------------------------------------------------
   function showCurrent() {
-    editor.text = tabs[current].text
-    editor.cursorPosition = Math.min(tabs[current].cursor, editor.length)
+    var tab = tabs[current]
+    if (!tab.md) {
+      // First time a plain note is shown: convert it, and rewrite the file as Markdown.
+      tab.text = plainToMarkdown(tab.text)
+      tab.md = true
+      tab.dirty = true
+      scheduleSave()
+    }
+    loadingText = true
+    editor.text = themeLinks(markdownToHtml(tab.text))
+    loadingText = false
+    editorDirty = false
+    editor.cursorPosition = Math.min(tab.cursor, editor.length)
     revision++
   }
 
   function title(index) {
-    revision // dependency
-    var lines = (tabs[index] ? tabs[index].text : "").split("\n")
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].replace(/^#+\s*/, "").trim()
-      if (line) return line.length > 20 ? line.slice(0, 19) + "…" : line
-    }
-    return strings.t("untitled")
+    var line = firstLine(index)
+    if (!line) return strings.t("untitled")
+    return line.length > 20 ? line.slice(0, 19) + "…" : line
   }
 
   function selectTab(index) {
     if (index < 0 || index >= tabs.length || index === current) return
+    syncCurrent()
     tabs[current].cursor = editor.cursorPosition
     current = index
     confirmCloseIndex = -1
@@ -298,6 +405,7 @@ Item {
   }
 
   function newTab() {
+    syncCurrent()
     tabs[current].cursor = editor.cursorPosition
     tabs = tabs.concat([makeTab("")])
     current = tabs.length - 1
@@ -309,6 +417,7 @@ Item {
   // A tab with text needs a second click/press to close. Its file goes to
   // .trash rather than being deleted, and Ctrl+Shift+T brings it back.
   function closeTab(index) {
+    syncCurrent()
     var tab = tabs[index]
     if (tab.text.trim() !== "" && confirmCloseIndex !== index) {
       confirmCloseIndex = index
@@ -342,6 +451,7 @@ Item {
     var stack = closedStack.slice()
     var last = stack.pop()
     closedStack = stack
+    syncCurrent()
     tabs[current].cursor = editor.cursorPosition
     var tab = makeTab(last.text)
     tab.cursor = last.cursor
@@ -379,7 +489,7 @@ Item {
             if (!trashed && root.tabs.some(function(t) { return t.file === rows[k].file })) continue
             var path = rows[k].dir + "/" + rows[k].file
             // Show the note's first line; older notes were saved under generated names.
-            out.push({ name: root.baseName(root.readFile(path)), path: path, trashed: trashed, tabIndex: -1 })
+            out.push({ name: root.baseName(root.markdownFirstLine(root.readFile(path))), path: path, trashed: trashed, tabIndex: -1 })
           }
         }
         root.noteEntries = out
@@ -390,7 +500,9 @@ Item {
   function openEntry(entry) {
     modal = ""
     if (entry.tabIndex >= 0) { selectTab(entry.tabIndex); editor.forceActiveFocus(); return }
+    if (!entry.path) return
     var text = readFile(entry.path)
+    syncCurrent()
     tabs[current].cursor = editor.cursorPosition
     var tab
     if (entry.trashed) {
@@ -400,7 +512,7 @@ Item {
       tab.onDisk = true
       writeFile(notesDir + "/" + tab.file, text, function() { removeFile(entry.path) })
     } else {
-      tab = { file: entry.path.slice(notesDir.length + 1), text: text, cursor: 0, dirty: false, onDisk: true }
+      tab = { file: entry.path.slice(notesDir.length + 1), text: text, cursor: 0, dirty: false, onDisk: true, md: true }
     }
     tabs = tabs.concat([tab])
     current = tabs.length - 1
@@ -409,13 +521,82 @@ Item {
     editor.forceActiveFocus()
   }
 
+  // ---- Formatting (right-click bar, Ctrl+B / Ctrl+I) ------------------------
+  function markEdited() {
+    if (loadingText) return
+    editorDirty = true
+    if (confirmCloseIndex === current) confirmCloseIndex = -1
+    revision++
+    scheduleSave()
+  }
+
+  // Applies to the selection, or to the word under the cursor when nothing is selected.
+  function toggleFont(prop) {
+    if (editor.selectionStart === editor.selectionEnd) editor.selectWord()
+    if (editor.selectionStart === editor.selectionEnd) return
+    var f = editor.cursorSelection.font
+    f[prop] = !f[prop]
+    editor.cursorSelection.font = f
+    markEdited()
+  }
+
+  function clearFormatting() {
+    if (editor.selectionStart === editor.selectionEnd) return
+    var f = editor.cursorSelection.font
+    f.bold = false; f.italic = false; f.strikeout = false; f.underline = false
+    editor.cursorSelection.font = f
+    markEdited()
+  }
+
+  function setFontSize(size) { setSetting("fontSize", Math.max(10, Math.min(40, size))) }
+
+  // ---- Insert image ----------------------------------------------------------
+  // The picked image is copied into images/ beside the notes (large ones scaled
+  // down to fit), so the note keeps working if the original moves.
+  property int insertPos: 0
+  property string pendingImage: ""
+
+  function pickImage() {
+    insertPos = editor.cursorPosition
+    imagePicker.open()
+  }
+
+  FileDialog {
+    id: imagePicker
+    title: strings.t("fmt.image")
+    fileMode: FileDialog.OpenFile
+    nameFilters: [strings.t("imageFiles") + " (*.png *.jpg *.jpeg *.gif *.webp *.bmp)"]
+    currentFolder: "file://" + root.home + "/Pictures"
+    onAccepted: {
+      var src = decodeURIComponent(String(selectedFile).replace(/^file:\/\//, ""))
+      root.pendingImage = "images/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss-zzz") + ".png"
+      copyImage.command = ["sh", "-c", 'mkdir -p "$(dirname "$2")" && magick "$1" -resize "720x>" "$2"',
+                           "sh", src, root.notesDir + "/" + root.pendingImage]
+      copyImage.running = true
+    }
+  }
+
+  Process {
+    id: copyImage
+    onExited: function(code) {
+      if (code !== 0) { root.saveError = strings.t("imageError"); return }
+      // Paragraph separators put the image on a line of its own.
+      editor.insert(Math.min(root.insertPos, editor.length),
+                    " <img src=\"" + root.escapeHtml(encodeURI(root.pendingImage)) + "\" alt=\"image\"> ")
+      root.markEdited()
+      editor.forceActiveFocus()
+    }
+  }
+
   // ---- Guide (F1) ---------------------------------------------------------
   readonly property var guideRows: [
     ["Super+Z", "guide.toggle"], ["Esc", "guide.hide"],
     ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"],
     ["Ctrl+Tab", "guide.next"], ["Ctrl+1–9", "guide.jump"], ["Ctrl+O", "guide.notes"],
     ["Ctrl+= / − / 0", "guide.zoom"], ["Ctrl+S", "guide.save"], ["Ctrl+,", "guide.settings"], ["F1", "guide.guide"],
-    ["guide.notchKey", "guide.notch"], ["guide.notchRightKey", "guide.notchRight"], ["guide.notchDoubleKey", "guide.notchDouble"],
+    ["Ctrl+Z / Ctrl+Shift+Z", "guide.undo"], ["Ctrl+B / Ctrl+I", "guide.boldItalic"], ["guide.ctrlClickKey", "guide.ctrlClick"],
+    ["guide.notchKey", "guide.notch"], ["guide.rightKey", "guide.right"], ["guide.notchMiddleKey", "guide.notchMiddle"],
+    ["guide.notchDoubleKey", "guide.notchDouble"],
     ["guide.edgesKey", "guide.edges"], ["guide.dotKey", "guide.dot"]
   ]
 
@@ -556,7 +737,9 @@ Item {
           onActiveChanged: if (active) notch.Window.window.startSystemMove()
         }
         TapHandler { onDoubleTapped: root.resetGeometry() }
-        TapHandler { acceptedButtons: Qt.RightButton; onTapped: { root.modal = ""; root.settingsOpen = !root.settingsOpen } }
+        TapHandler { acceptedButtons: Qt.MiddleButton; onTapped: { root.modal = ""; root.settingsOpen = !root.settingsOpen } }
+        // The format bar stays until the notch is right-clicked again.
+        TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.setSetting("toolbar", !root.settings.toolbar) }
         Rectangle {
           anchors.centerIn: parent
           width: 40; height: 4; radius: 2
@@ -638,7 +821,7 @@ Item {
       // ---- Editor ----
       Flickable {
         id: flick
-        anchors { top: topBar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom
+        anchors { top: formatBar.visible ? formatBar.bottom : topBar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom
                   leftMargin: root.pad; rightMargin: root.pad; topMargin: 14; bottomMargin: root.pad }
         contentWidth: width
         contentHeight: editor.contentHeight
@@ -654,14 +837,19 @@ Item {
         MouseArea {
           width: flick.width
           height: Math.max(flick.height, editor.contentHeight)
-          onPressed: function(m) { editor.forceActiveFocus(); editor.cursorPosition = editor.length; m.accepted = false }
+          acceptedButtons: Qt.LeftButton | Qt.RightButton
+          onPressed: function(m) {
+            if (m.button === Qt.RightButton) { root.setSetting("toolbar", true); return }
+            editor.forceActiveFocus(); editor.cursorPosition = editor.length; m.accepted = false
+          }
         }
 
         TextEdit {
           id: editor
           width: flick.width
           wrapMode: TextEdit.Wrap
-          textFormat: TextEdit.PlainText
+          textFormat: TextEdit.RichText
+          baseUrl: "file://" + root.notesDir + "/"
           color: Color.foreground
           selectionColor: Color.accent
           selectedTextColor: Color.background
@@ -672,15 +860,23 @@ Item {
           focus: true
           cursorDelegate: Rectangle { width: 2; color: Color.accent }
           onCursorRectangleChanged: flick.ensureVisible(cursorRectangle)
-          onTextChanged: {
-            var tab = root.tabs[root.current]
-            if (!tab || tab.text === text) return
-            tab.text = text
-            tab.dirty = true
-            if (root.confirmCloseIndex === root.current) root.confirmCloseIndex = -1
-            root.revision++
-            root.scheduleSave()
+          // Reading `text` here would rebuild the Markdown on every keystroke; it's
+          // done once per save instead (syncCurrent).
+          onTextChanged: root.markEdited()
+
+          // Right-click shows the format bar; Ctrl+click opens a link.
+          TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: root.setSetting("toolbar", true)
           }
+          TapHandler {
+            acceptedModifiers: Qt.ControlModifier
+            onTapped: function(point) {
+              var link = editor.linkAt(point.position.x, point.position.y)
+              if (link) Qt.openUrlExternally(link)
+            }
+          }
+          HoverHandler { cursorShape: editor.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
 
           Keys.onPressed: function(event) {
             var ctrl = event.modifiers & Qt.ControlModifier
@@ -694,13 +890,13 @@ Item {
             else if (ctrl && event.key === Qt.Key_T) root.newTab()
             else if (ctrl && event.key === Qt.Key_W) root.closeTab(root.current)
             else if (ctrl && event.key === Qt.Key_S) root.save()
+            else if (ctrl && event.key === Qt.Key_B) root.toggleFont("bold")
+            else if (ctrl && event.key === Qt.Key_I) root.toggleFont("italic")
             else if (ctrl && event.key === Qt.Key_O) root.showNotes()
             else if (event.key === Qt.Key_F1) { root.settingsOpen = false; root.modal = root.modal === "guide" ? "" : "guide" }
             else if (ctrl && event.key === Qt.Key_Comma) { root.modal = ""; root.settingsOpen = !root.settingsOpen }
-            else if (ctrl && (event.key === Qt.Key_Equal || event.key === Qt.Key_Plus))
-              root.setSetting("fontSize", Math.min(40, root.settings.fontSize + 1))
-            else if (ctrl && event.key === Qt.Key_Minus)
-              root.setSetting("fontSize", Math.max(10, root.settings.fontSize - 1))
+            else if (ctrl && (event.key === Qt.Key_Equal || event.key === Qt.Key_Plus)) root.setFontSize(root.settings.fontSize + 1)
+            else if (ctrl && event.key === Qt.Key_Minus) root.setFontSize(root.settings.fontSize - 1)
             else if (ctrl && event.key === Qt.Key_0) root.setSetting("fontSize", root.defaults.fontSize)
             else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_PageDown))
               root.selectTab((root.current + 1) % root.tabs.length)
@@ -724,6 +920,53 @@ Item {
         color: Color.urgent
         font.family: root.fontFamily
         font.pixelSize: 11
+      }
+
+      // ---- Format bar: docked under the tabs; right-click the notch to show or hide ----
+      Flow {
+        id: formatBar
+        visible: root.settings.toolbar
+        anchors { top: topBar.bottom; left: parent.left; right: parent.right; topMargin: 6; leftMargin: root.pad - 10; rightMargin: root.pad - 10 }
+        spacing: 2
+
+        FmtButton { glyph: "󰕌"; tip: strings.t("fmt.undo"); enabled: editor.canUndo; onClicked: { editor.undo(); root.markEdited() } }
+        FmtButton { glyph: "󰑎"; tip: strings.t("fmt.redo"); enabled: editor.canRedo; onClicked: { editor.redo(); root.markEdited() } }
+        FmtSeparator {}
+        FmtButton { glyph: "B"; bold: true; tip: strings.t("fmt.bold"); active: editor.cursorSelection.font.bold; onClicked: root.toggleFont("bold") }
+        FmtButton { glyph: "I"; italic: true; tip: strings.t("fmt.italic"); active: editor.cursorSelection.font.italic; onClicked: root.toggleFont("italic") }
+        FmtButton { glyph: "S"; strike: true; tip: strings.t("fmt.strike"); active: editor.cursorSelection.font.strikeout; onClicked: root.toggleFont("strikeout") }
+        FmtButton { glyph: "󰇾"; tip: strings.t("fmt.clear"); onClicked: root.clearFormatting() }
+        FmtSeparator {}
+        FmtButton { glyph: ""; tip: strings.t("fmt.cut"); enabled: editor.selectedText !== ""; onClicked: { editor.cut(); root.markEdited() } }
+        FmtButton { glyph: ""; tip: strings.t("fmt.copy"); enabled: editor.selectedText !== ""; onClicked: editor.copy() }
+        FmtButton { glyph: ""; tip: strings.t("fmt.paste"); enabled: editor.canPaste; onClicked: { editor.paste(); root.markEdited() } }
+        FmtSeparator {}
+        FmtButton { glyph: ""; tip: strings.t("fmt.image"); onClicked: root.pickImage() }
+        FmtSeparator {}
+        FmtButton { glyph: "−"; tip: strings.t("fmt.smaller"); onClicked: root.setFontSize(root.settings.fontSize - 1) }
+        Text {
+          width: 34; height: 28
+          horizontalAlignment: Text.AlignHCenter
+          verticalAlignment: Text.AlignVCenter
+          textFormat: Text.PlainText
+          text: root.settings.fontSize
+          color: Color.accent
+          font.family: root.fontFamily
+          font.pixelSize: 12
+        }
+        FmtButton { glyph: "+"; tip: strings.t("fmt.bigger"); onClicked: root.setFontSize(root.settings.fontSize + 1) }
+        Text {
+          id: formatTip
+          property string tipText: ""
+          height: 28
+          leftPadding: 8
+          verticalAlignment: Text.AlignVCenter
+          textFormat: Text.PlainText
+          text: tipText
+          color: root.tint(0.45)
+          font.family: root.fontFamily
+          font.pixelSize: 10
+        }
       }
 
       // ---- Modal: notes list or guide ----
@@ -965,6 +1208,42 @@ Item {
       IconButton { glyph: "›"; onClicked: row.increase() }
     }
   }
+
+  // A format-bar button; shows its name under the bar while hovered.
+  component FmtButton: Rectangle {
+    id: tb
+    property string glyph
+    property string tip
+    property bool active: false
+    property bool bold: false
+    property bool italic: false
+    property bool strike: false
+    signal clicked()
+    width: 28; height: 28
+    radius: Math.min(6, root.radius)
+    opacity: enabled ? 1 : 0.35
+    color: active ? root.tint(0.1) : (tbMouse.containsMouse ? root.tint(0.06) : "transparent")
+    Text {
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: tb.glyph
+      color: tb.active ? Color.accent : Color.foreground
+      font.family: root.fontFamily
+      font.pixelSize: 14
+      font.bold: tb.bold
+      font.italic: tb.italic
+      font.strikeout: tb.strike
+    }
+    MouseArea {
+      id: tbMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      onContainsMouseChanged: formatTip.tipText = containsMouse ? tb.tip : ""
+      onClicked: { if (tb.enabled) tb.clicked(); editor.forceActiveFocus() }
+    }
+  }
+
+  component FmtSeparator: Item { width: 9; height: 28; Rectangle { anchors.centerIn: parent; width: 1; height: 16; color: root.tint(0.12) } }
 
   component ResizeEdge: Item {
     id: edge

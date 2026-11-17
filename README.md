@@ -5,8 +5,11 @@ A minimal, glassy scratch pad for [Omarchy](https://omarchy.org). Press
 a dot grid behind your text. It follows your Omarchy theme, floats above your
 other windows on every workspace, and leaves the apps behind it clickable.
 
+- **Formatting without clutter.** Right-click the notch for a format bar:
+  undo, redo, bold, italic, strikethrough, clear, cut, copy, paste, insert
+  image and text size. It stays until you right-click the notch again.
 - **Saved as you type.** Each tab is a Markdown file in
-  `~/Documents/Notes/Scratchpad`, named after its first line and written a
+  `~/Documents/Notes/Scratchpad`, named after its first line (kept short) and written a
   third of a second after you stop typing. Every save goes to disk in one
   step, so a crash never leaves a half-written note.
 - **Nothing is lost by accident.** A tab with text needs two presses to
@@ -59,8 +62,12 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 | Ctrl+Tab, Ctrl+1–9   | Switch tabs                               |
 | Ctrl+O               | All notes, including closed ones          |
 | Ctrl+= / − / 0       | Text size bigger / smaller / reset        |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo                              |
+| Ctrl+B / Ctrl+I      | Bold / italic                             |
+| Ctrl+click a link    | Open it                                   |
 | Ctrl+S               | Save now (it also autosaves)              |
-| Ctrl+, or right-click the notch | Settings                       |
+| Ctrl+, or middle-click the notch | Settings                      |
+| Right-click the notch | Show or hide the format bar              |
 | F1                   | Guide                                     |
 | Drag the notch       | Move the window                           |
 | Double-click the notch | Re-centre at the default size           |
@@ -75,6 +82,7 @@ key:
 ```sh
 omarchy-shell shell summon carl.notes '{"modal":"notes"}'
 omarchy-shell shell summon carl.notes '{"modal":"guide"}'
+omarchy-shell shell summon carl.notes '{"modal":"format"}'   # show the format bar
 ```
 
 ## Files
@@ -82,6 +90,7 @@ omarchy-shell shell summon carl.notes '{"modal":"guide"}'
 ```
 ~/Documents/Notes/Scratchpad/
 ├── <first line>.md      one file per tab
+├── images/              pictures added with "Insert image" (wide ones scaled to 720px)
 ├── .scratchpad.json     tab order, window position and size, settings
 └── .trash/              closed notes, as "<title> ~<date>.md"
 ```
@@ -92,6 +101,9 @@ it's rebuilt.
 
 ## Limits
 
+- Notes are Markdown, so text colours and fonts per word aren't available;
+  bold, italic, strikethrough, links and images are.
+- After a save, a literal `*word*` typed as text reads back as italic.
 - Closed notes stay in `.trash` until you empty it yourself.
 - Typing in the third of a second before a shutdown or shell restart may not
   be saved.
