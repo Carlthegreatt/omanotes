@@ -46,7 +46,7 @@
   "fmt.image": "Insert image",
   "imageFiles": "Images",
   "drawing": "Drawing",
-  "toDrawing": "Turn into a drawing",
-  "toNote": "Turn into a note",
-  "guide.draw": "Turn an empty tab into a drawing (or back); a tab with content opens a new one"
+  "guide.draw": "Turn an empty tab into a drawing (or back); a tab with content opens a new one",
+  "newNote": "New note",
+  "newDrawing": "New drawing"
 }

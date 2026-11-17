@@ -79,8 +79,8 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 | Double-click the notch | Re-centre at the default size           |
 | Drag an edge         | Resize                                    |
 
-Settings: font size, background opacity, corner rounding, dot grid, turn the
-tab into a drawing or a note, open the notes folder, reset the window, notes list and guide.
+Settings: font size, background opacity, corner rounding, dot grid, new note,
+new drawing, open the notes folder, reset the window, notes list and guide.
 
 You can also open a menu directly, for example to bind the notes list to a
 key:

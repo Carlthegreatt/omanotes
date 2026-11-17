@@ -1397,7 +1397,8 @@ Item {
 
           Rectangle { width: parent.width; height: 1; color: root.tint(0.08) }
 
-          LinkRow { label: root.drawing ? strings.t("toNote") : strings.t("toDrawing"); onClicked: { root.settingsOpen = false; root.toggleKind() } }
+          LinkRow { label: strings.t("newNote"); onClicked: { root.settingsOpen = false; root.newTab(false); Qt.callLater(root.focusMain) } }
+          LinkRow { label: strings.t("newDrawing"); onClicked: { root.settingsOpen = false; root.newTab(true); Qt.callLater(root.focusMain) } }
           LinkRow { label: strings.t("notes"); onClicked: root.showNotes() }
           LinkRow { label: strings.t("openFolder"); onClicked: Quickshell.execDetached(["xdg-open", root.notesDir]) }
           LinkRow {
