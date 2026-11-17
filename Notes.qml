@@ -786,7 +786,7 @@ Item {
     ["Ctrl+Tab", "guide.next"], ["Ctrl+1–9", "guide.jump"], ["Ctrl+O", "guide.notes"],
     ["Ctrl+= / − / 0", "guide.zoom"], ["Ctrl+S", "guide.save"], ["Ctrl+,", "guide.settings"], ["F1", "guide.guide"],
     ["Ctrl+Z / Ctrl+Shift+Z", "guide.undo"], ["Ctrl+B / Ctrl+I", "guide.boldItalic"], ["guide.ctrlClickKey", "guide.ctrlClick"],
-    ["guide.notchKey", "guide.notch"], ["guide.rightKey", "guide.right"], ["guide.notchMiddleKey", "guide.notchMiddle"],
+    ["guide.notchKey", "guide.notch"], ["guide.notchMiddleKey", "guide.right"], ["guide.rightKey", "guide.notchMiddle"],
     ["guide.notchDoubleKey", "guide.notchDouble"],
     ["guide.edgesKey", "guide.edges"], ["guide.dotKey", "guide.dot"]
   ]
@@ -947,9 +947,9 @@ Item {
           onActiveChanged: if (active) notch.Window.window.startSystemMove()
         }
         TapHandler { onDoubleTapped: root.resetGeometry() }
-        TapHandler { acceptedButtons: Qt.MiddleButton; onTapped: { root.modal = ""; root.settingsOpen = !root.settingsOpen } }
-        // The format bar stays until the notch is right-clicked again.
-        TapHandler { acceptedButtons: Qt.RightButton; onTapped: root.setSetting("toolbar", !root.settings.toolbar) }
+        TapHandler { acceptedButtons: Qt.RightButton; onTapped: { root.modal = ""; root.settingsOpen = !root.settingsOpen } }
+        // The format bar stays until the notch is middle-clicked again.
+        TapHandler { acceptedButtons: Qt.MiddleButton; onTapped: root.setSetting("toolbar", !root.settings.toolbar) }
         Rectangle {
           anchors.centerIn: parent
           width: 40; height: 4; radius: 2
@@ -1158,7 +1158,7 @@ Item {
         font.pixelSize: 11
       }
 
-      // ---- Format bar: a centred pill at the bottom; right-click the notch to show or hide ----
+      // ---- Format bar: a centred pill at the bottom; middle-click the notch to show or hide ----
       Rectangle {
         id: formatBar
         visible: root.settings.toolbar

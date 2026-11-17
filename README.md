@@ -5,9 +5,9 @@ A minimal, glassy scratch pad for [Omarchy](https://omarchy.org). Press
 a dot grid behind your text. It follows your Omarchy theme, floats above your
 other windows on every workspace, and leaves the apps behind it clickable.
 
-- **Formatting without clutter.** Right-click the notch for a format bar:
+- **Formatting without clutter.** Middle-click the notch for a format bar:
   undo, redo, bold, italic, strikethrough, clear, cut, copy, paste, insert
-  image and text size, docked at the bottom. It stays until you right-click
+  image and text size, docked at the bottom. It stays until you middle-click
   the notch again.
 - **Drawing tabs.** Ctrl+D turns an empty tab into a drawing pad (or back
   into a note). The format bar then holds pen, eraser, ink or accent colour,
@@ -72,8 +72,8 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 | Ctrl+B / Ctrl+I      | Bold / italic                             |
 | Ctrl+click a link    | Open it                                   |
 | Ctrl+S               | Save now (it also autosaves)              |
-| Ctrl+, or middle-click the notch | Settings                      |
-| Right-click the notch | Show or hide the format bar              |
+| Ctrl+, or right-click the notch | Settings                       |
+| Middle-click the notch | Show or hide the format bar             |
 | F1                   | Guide                                     |
 | Drag the notch       | Move the window                           |
 | Double-click the notch | Re-centre at the default size           |
