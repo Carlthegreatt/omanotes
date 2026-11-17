@@ -27,11 +27,14 @@ Item {
   readonly property string home: Quickshell.env("HOME") || ""
   readonly property string notesDir: home + "/Documents/Notes/Scratchpad"
   readonly property string trashDir: notesDir + "/.trash"
+  readonly property string textDir: notesDir + "/Notes"        // notes, and their images/
+  readonly property string drawDir: notesDir + "/Drawings"
+  function pathOf(file) { return (/\.svg$/i.test(file) ? drawDir : textDir) + "/" + file }
   readonly property string indexPath: notesDir + "/.scratchpad.json"
   readonly property string legacyPath: home + "/.local/state/omarchy/carl.notes.json"
 
   // x/y < 0 means "centre on the screen".
-  readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, dots: true, toolbar: false, x: -1, y: -1, w: 760, h: 480 })
+  readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, dots: true, toolbar: false, theme: "auto", x: -1, y: -1, w: 760, h: 480 })
   readonly property int minW: 360
   readonly property int pad: 28     // one inset for tabs, text and the dot grid, on every side
   readonly property int minH: 220
@@ -65,7 +68,12 @@ Item {
 
   readonly property int radius: settings.radius
   readonly property string fontFamily: Style.font.family
-  readonly property color fg: Color.foreground
+  // "auto" follows the Omarchy theme; dark and light are fixed palettes (the accent stays the theme's).
+  readonly property string theme: settings.theme
+  readonly property color bgColor: theme === "light" ? "#f4f3ef" : theme === "dark" ? "#16181c" : Color.background
+  readonly property color fgColor: theme === "light" ? "#24262b" : theme === "dark" ? "#e4e4e0" : Color.foreground
+  readonly property color mutedColor: theme === "light" ? "#80838a" : theme === "dark" ? "#7d8088" : Color.muted
+  readonly property color fg: root.fgColor
   function tint(a) { return Qt.rgba(fg.r, fg.g, fg.b, a) }
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
@@ -123,7 +131,7 @@ Item {
   function removeFile(path) { enqueue(path, { remove: true }) }
   // Deletes an old copy unless a tab has since taken that name (two notes swapping titles).
   function removeIfUnused(path) {
-    if (!tabs.some(function(t) { return notesDir + "/" + t.file === path })) removeFile(path)
+    if (!tabs.some(function(t) { return pathOf(t.file) === path })) removeFile(path)
   }
 
   function enqueue(path, op) {
@@ -279,19 +287,26 @@ Item {
       if (limits[k]) v = Math.round(Math.max(limits[k][0], Math.min(limits[k][1], v)) * 100) / 100
       s[k] = v
     }
+    if (["auto", "dark", "light"].indexOf(s.theme) < 0) s.theme = "auto"
     return s
   }
 
   // The folder must exist before anything is read or written; then list the
   // notes on disk so none is lost if the index is missing or out of date.
+  // Notes from before the Notes/ and Drawings/ folders move in once; -n never
+  // overwrites, so a clashing name stays where it was.
   Process {
-    command: ["mkdir", "-p", root.trashDir]
+    command: ["sh", "-c", 'cd "$1" || exit 1; mkdir -p Notes Drawings .trash || exit 1\n'
+      + 'for f in *.md; do [ -f "$f" ] && mv -n -- "$f" Notes/; done\n'
+      + 'for f in *.svg; do [ -f "$f" ] && mv -n -- "$f" Drawings/; done\n'
+      + 'if [ -d images ]; then mkdir -p Notes/images; for f in images/*; do [ -e "$f" ] && mv -n -- "$f" Notes/images/; done; rmdir images 2>/dev/null; fi\n'
+      + 'exit 0', "sh", root.notesDir]
     running: true
     onExited: listProc.running = true
   }
   Process {
     id: listProc
-    command: ["find", root.notesDir, "-maxdepth", "1", "-type", "f", "(", "-name", "*.md", "-o", "-name", "*.svg", ")", "-printf", "%f\\n"]
+    command: ["find", root.textDir, root.drawDir, "-maxdepth", "1", "-type", "f", "(", "-name", "*.md", "-o", "-name", "*.svg", ")", "-printf", "%f\\n"]
     stdout: StdioCollector { id: listOut }
     onExited: root.load(listOut.text.split("\n").filter(function(f) { return f !== "" }).sort())
   }
@@ -310,7 +325,7 @@ Item {
       // Only plain names inside the folder; never follow a path out of it.
       if (!file || file.indexOf("/") >= 0 || seen[file]) return
       seen[file] = true
-      list.push({ file: file, text: readFile(notesDir + "/" + file), cursor: cursor | 0, dirty: false, onDisk: !!onDisk[file], md: md })
+      list.push({ file: file, text: readFile(pathOf(file)), cursor: cursor | 0, dirty: false, onDisk: !!onDisk[file], md: md })
     }
     // Notes listed without `md` were saved before formatting existed: plain text.
     if (parsed && Array.isArray(parsed.tabs))
@@ -359,13 +374,13 @@ Item {
       var want = isDraw(tab) ? tab.file : uniqueName(baseName(firstLine(i)), i, tabs)
       if (want !== tab.file) {
         // A rename that only changes letter case writes in place, so the old copy isn't deleted.
-        if (tab.onDisk && want.toLowerCase() !== tab.file.toLowerCase()) old = notesDir + "/" + tab.file
+        if (tab.onDisk && want.toLowerCase() !== tab.file.toLowerCase()) old = pathOf(tab.file)
         if (tab.onDisk) tab.dirty = true
         tab.file = want
         renamed = true
       }
       if (tab.dirty) {
-        writeFile(notesDir + "/" + tab.file, tab.text, old ? (function(path) { return function() { removeIfUnused(path) } })(old) : null)
+        writeFile(pathOf(tab.file), tab.text, old ? (function(path) { return function() { removeIfUnused(path) } })(old) : null)
         tab.dirty = false
         tab.onDisk = true
       }
@@ -447,7 +462,7 @@ Item {
     // Write the latest text straight into .trash, then drop the original
     // (queued behind any write still in flight for it).
     tab.dirty = false
-    var original = notesDir + "/" + tab.file
+    var original = pathOf(tab.file)
     if (tab.text.trim() !== "") {
       var stamp = Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss")
       writeFile(trashDir + "/" + tab.file.replace(/(\.\w+)$/, " ~" + stamp + "$1"), tab.text,
@@ -491,7 +506,7 @@ Item {
       var next = tabs.slice()
       next[current] = makeTab("", draw)
       tabs = next
-      if (tab.onDisk) removeIfUnused(notesDir + "/" + tab.file)
+      if (tab.onDisk) removeIfUnused(pathOf(tab.file))
       showCurrent()
       scheduleSave()
     }
@@ -499,19 +514,21 @@ Item {
   }
 
   // ---- Drawing -------------------------------------------------------------
-  // A stroke is { c: "ink" | "accent", w: width, pts: [x, y, x, y, …] } in pad
-  // pixels. The .svg keeps the colours of the theme it was saved in, but the
-  // pad always draws ink and accent in the current theme.
+  // A stroke is { c: "ink" | "accent" | "#rrggbb", w: width, pts: [x, y, …] }
+  // in pad pixels. Ink and accent follow the current theme; the other pen
+  // colours are fixed, chosen to read on dark and light backgrounds.
   property var strokes: []
   property var undoStack: []
   property var redoStack: []
   property string drawTool: "pen"   // or "eraser"
   property string drawColor: "ink"
+  property bool paletteOpen: false
+  readonly property var penColors: ["ink", "accent", "#e06c75", "#e5a05b", "#e5c07b", "#98c379", "#61afef", "#c678dd"]
   property int drawWidth: 3
   property var liveStroke: null
   property var gestureStart: null
 
-  function strokeColor(s) { return s.c === "accent" ? Color.accent : Color.foreground }
+  function strokeColor(s) { return s.c === "accent" ? Color.accent : s.c === "ink" ? root.fgColor : s.c }
 
   function setStrokes(next) {
     strokes = next
@@ -531,6 +548,7 @@ Item {
   function penDown(x, y) {
     gestureStart = strokes
     liveStroke = null
+    paletteOpen = false
     if (drawTool === "eraser") { eraseAt(x, y); return }
     x = Math.round(x * 10) / 10; y = Math.round(y * 10) / 10
     liveStroke = { c: drawColor, w: drawWidth, pts: [x, y, x, y] } // a tap leaves a dot
@@ -591,28 +609,29 @@ Item {
         w = Math.max(w, s.pts[j] + s.w); h = Math.max(h, s.pts[j + 1] + s.w)
         pairs.push(s.pts[j] + "," + s.pts[j + 1])
       }
-      body += '<polyline class="' + s.c + '" stroke="' + strokeColor(s) + '" stroke-width="' + s.w + '" points="' + pairs.join(" ") + '"/>\n'
+      body += '<polyline class="' + (s.c.charAt(0) === "#" ? "pen" : s.c) + '" stroke="' + strokeColor(s) + '" stroke-width="' + s.w + '" points="' + pairs.join(" ") + '"/>\n'
     }
     w = Math.ceil(w + 8); h = Math.ceil(h + 8)
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">\n'
-      + '<rect width="100%" height="100%" fill="' + Color.background + '"/>\n'
+      + '<rect width="100%" height="100%" fill="' + root.bgColor + '"/>\n'
       + '<g fill="none" stroke-linecap="round" stroke-linejoin="round">\n' + body + '</g>\n</svg>\n'
   }
 
   // Reads back what svgText wrote; anything else in the file is ignored.
   function parseSvg(text) {
-    var out = [], re = /<polyline class="(\w+)"[^>]*?stroke-width="([\d.]+)"[^>]*?points="([^"]*)"/g, m
+    var out = [], re = /<polyline class="(\w+)" stroke="([^"]*)" stroke-width="([\d.]+)" points="([^"]*)"/g, m
     while ((m = re.exec(String(text || "")))) {
-      var pts = m[3].trim().split(/[\s,]+/).map(Number).filter(isFinite)
+      var pts = m[4].trim().split(/[\s,]+/).map(Number).filter(isFinite)
       if (pts.length % 2) pts.pop()
       if (pts.length === 2) pts.push(pts[0], pts[1])
-      if (pts.length) out.push({ c: m[1] === "accent" ? "accent" : "ink", w: Math.max(1, Math.min(40, Number(m[2]) || 3)), pts: pts })
+      var c = m[1] === "accent" || m[1] === "ink" ? m[1] : /^#[0-9a-fA-F]{6}$/.test(m[2]) ? m[2].toLowerCase() : "ink"
+      if (pts.length) out.push({ c: c, w: Math.max(1, Math.min(40, Number(m[3]) || 3)), pts: pts })
     }
     return out
   }
 
   Component.onCompleted: {
-    var sample = [{ c: "ink", w: 3, pts: [1, 2, 3.5, 4] }, { c: "accent", w: 8, pts: [5, 5, 5, 5] }]
+    var sample = [{ c: "ink", w: 3, pts: [1, 2, 3.5, 4] }, { c: "accent", w: 8, pts: [5, 5, 5, 5] }, { c: "#61afef", w: 6, pts: [0, 0, 9, 9] }]
     console.assert(JSON.stringify(parseSvg(svgText(sample))) === JSON.stringify(sample), "carl.notes: drawing save/load round trip failed")
   }
 
@@ -626,7 +645,7 @@ Item {
 
   Process {
     id: notesListProc
-    command: ["find", root.notesDir, root.trashDir, "-maxdepth", "1", "-type", "f", "(", "-name", "*.md", "-o", "-name", "*.svg", ")", "-printf", "%T@\\t%h\\t%f\\n"]
+    command: ["find", root.textDir, root.drawDir, root.trashDir, "-maxdepth", "1", "-type", "f", "(", "-name", "*.md", "-o", "-name", "*.svg", ")", "-printf", "%T@\\t%h\\t%f\\n"]
     stdout: StdioCollector {
       onStreamFinished: {
         var rows = text.split("\n").filter(function(r) { return r !== "" }).map(function(r) {
@@ -667,9 +686,9 @@ Item {
       tab = makeTab(text, /\.svg$/i.test(entry.path))
       tab.dirty = false
       tab.onDisk = true
-      writeFile(notesDir + "/" + tab.file, text, function() { removeFile(entry.path) })
+      writeFile(pathOf(tab.file), text, function() { removeFile(entry.path) })
     } else {
-      tab = { file: entry.path.slice(notesDir.length + 1), text: text, cursor: 0, dirty: false, onDisk: true, md: true }
+      tab = { file: entry.path.slice(entry.path.lastIndexOf("/") + 1), text: text, cursor: 0, dirty: false, onDisk: true, md: true }
     }
     tabs = tabs.concat([tab])
     current = tabs.length - 1
@@ -728,7 +747,7 @@ Item {
       var src = decodeURIComponent(String(selectedFile).replace(/^file:\/\//, ""))
       root.pendingImage = "images/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss-zzz") + ".png"
       copyImage.command = ["sh", "-c", 'mkdir -p "$(dirname "$2")" && magick "$1" -resize "720x>" "$2"',
-                           "sh", src, root.notesDir + "/" + root.pendingImage]
+                           "sh", src, root.textDir + "/" + root.pendingImage]
       copyImage.running = true
     }
   }
@@ -893,7 +912,7 @@ Item {
       id: card
       anchors.fill: parent
       radius: root.radius
-      color: Qt.rgba(Color.background.r, Color.background.g, Color.background.b, root.settings.opacity)
+      color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, root.settings.opacity)
       clip: true
 
       // Dot grid lined up with the text: one row under each line, columns from
@@ -995,7 +1014,7 @@ Item {
               anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
               textFormat: Text.PlainText
               text: tab.confirming ? strings.t("closeTab") : root.title(tab.index)
-              color: tab.confirming ? Color.urgent : (tab.isCurrent ? Color.foreground : Color.muted)
+              color: tab.confirming ? Color.urgent : (tab.isCurrent ? root.fgColor : root.mutedColor)
               font.family: root.fontFamily
               font.pixelSize: 12
             }
@@ -1004,7 +1023,7 @@ Item {
               anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
               textFormat: Text.PlainText
               text: "×"
-              color: tab.confirming ? Color.urgent : Color.muted
+              color: tab.confirming ? Color.urgent : root.mutedColor
               opacity: tabMouse.containsMouse || tab.confirming ? 1 : 0
               font.pixelSize: 14
             }
@@ -1060,10 +1079,10 @@ Item {
           width: flick.width
           wrapMode: TextEdit.Wrap
           textFormat: TextEdit.RichText
-          baseUrl: "file://" + root.notesDir + "/"
-          color: Color.foreground
+          baseUrl: "file://" + root.textDir + "/"
+          color: root.fgColor
           selectionColor: Color.accent
-          selectedTextColor: Color.background
+          selectedTextColor: root.bgColor
           font.family: root.fontFamily
           font.pixelSize: root.settings.fontSize
           selectByMouse: true
@@ -1097,15 +1116,15 @@ Item {
       Item {
         id: pad
         visible: root.drawing
-        anchors { top: topBar.bottom; left: parent.left; right: parent.right; bottom: formatBar.visible ? formatBar.top : parent.bottom
-                  topMargin: 6; bottomMargin: formatBar.visible ? 6 : 0 }
+        // Runs under the format bar, which floats on top, so strokes aren't cut off above it.
+        anchors { top: topBar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; topMargin: 6 }
         clip: true
         Keys.onPressed: function(event) { root.handleKey(event) }
 
         Canvas {
           id: inkCanvas
           anchors.fill: parent
-          property color ink: Color.foreground
+          property color ink: root.fgColor  // repaint when the theme or mode changes
           property color accent: Color.accent
           property var list: root.strokes
           onInkChanged: requestPaint()
@@ -1188,11 +1207,16 @@ Item {
             FmtButton { visible: root.drawing; glyph: "󰏫"; active: root.drawTool === "pen"; onClicked: root.drawTool = "pen" }
             FmtButton { visible: root.drawing; glyph: "󰇾"; active: root.drawTool === "eraser"; onClicked: root.drawTool = "eraser" }
             FmtSeparator { visible: root.drawing }
-            FmtButton { visible: root.drawing; glyph: "●"; active: root.drawColor === "accent"; onClicked: { root.drawColor = root.drawColor === "ink" ? "accent" : "ink"; root.drawTool = "pen" } }
+            FmtButton {
+              visible: root.drawing
+              active: root.paletteOpen
+              onClicked: root.paletteOpen = !root.paletteOpen
+              Rectangle { anchors.centerIn: parent; width: 14; height: 14; radius: 7; color: root.strokeColor({ c: root.drawColor }); border.width: 1; border.color: root.tint(0.25) }
+            }
             FmtButton {
               visible: root.drawing
               onClicked: { root.drawWidth = root.drawWidth === 3 ? 6 : root.drawWidth === 6 ? 12 : 3; root.drawTool = "pen" }
-              Rectangle { anchors.centerIn: parent; width: root.drawWidth + 2; height: width; radius: width / 2; color: Color.foreground }
+              Rectangle { anchors.centerIn: parent; width: root.drawWidth + 2; height: width; radius: width / 2; color: root.mutedColor }
             }
             FmtSeparator { visible: root.drawing }
             FmtButton { visible: root.drawing; glyph: "󰧧"; enabled: root.strokes.length > 0; onClicked: root.clearDrawing() }
@@ -1224,6 +1248,37 @@ Item {
         }
       }
 
+      // ---- Pen colours, above the format bar ----
+      Rectangle {
+        visible: root.paletteOpen && root.drawing && formatBar.visible
+        anchors { bottom: formatBar.top; bottomMargin: 6; horizontalCenter: formatBar.horizontalCenter }
+        width: paletteRow.width + 12
+        height: paletteRow.height + 12
+        radius: Math.min(10, root.radius)
+        color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.96)
+        border.width: 1
+        border.color: root.tint(0.12)
+        Row {
+          id: paletteRow
+          anchors.centerIn: parent
+          spacing: 6
+          Repeater {
+            model: root.penColors
+            Rectangle {
+              required property string modelData
+              width: 20; height: 20; radius: 10
+              color: root.strokeColor({ c: modelData })
+              border.width: root.drawColor === modelData ? 2 : 1
+              border.color: root.drawColor === modelData ? root.fgColor : root.tint(0.25)
+              MouseArea {
+                anchors.fill: parent
+                onClicked: { root.drawColor = modelData; root.drawTool = "pen"; root.paletteOpen = false; root.focusMain() }
+              }
+            }
+          }
+        }
+      }
+
       // ---- Modal: notes list or guide ----
       Item {
         anchors.fill: parent
@@ -1231,7 +1286,7 @@ Item {
 
         Rectangle {
           anchors.fill: parent
-          color: Qt.rgba(Color.background.r, Color.background.g, Color.background.b, 0.45)
+          color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.45)
           MouseArea { anchors.fill: parent; onClicked: { root.modal = ""; root.focusMain() } }
         }
 
@@ -1241,7 +1296,7 @@ Item {
           width: Math.min(440, parent.width - 2 * root.pad)
           height: Math.min(modalBody.implicitHeight + 36, parent.height - 2 * root.pad)
           radius: Math.min(10, root.radius)
-          color: Qt.rgba(Color.background.r, Color.background.g, Color.background.b, 0.96)
+          color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.96)
           border.width: 1
           border.color: root.tint(0.12)
           clip: true
@@ -1255,7 +1310,7 @@ Item {
             Text {
               textFormat: Text.PlainText
               text: root.modal === "guide" ? strings.t("guide") : strings.t("notes")
-              color: Color.foreground
+              color: root.fgColor
               font.family: root.fontFamily
               font.pixelSize: 14
               font.bold: true
@@ -1281,7 +1336,7 @@ Item {
                   elide: Text.ElideRight
                   textFormat: Text.PlainText
                   text: modelData.name
-                  color: modelData.trashed ? Color.muted : Color.foreground
+                  color: modelData.trashed ? root.mutedColor : root.fgColor
                   font.family: root.fontFamily
                   font.pixelSize: 12
                 }
@@ -1331,7 +1386,7 @@ Item {
                       wrapMode: Text.Wrap
                       textFormat: Text.PlainText
                       text: strings.t(modelData[1])
-                      color: Color.foreground
+                      color: root.fgColor
                       font.family: root.fontFamily
                       font.pixelSize: 11
                     }
@@ -1361,7 +1416,7 @@ Item {
         width: 280
         height: settingsColumn.implicitHeight + 24
         radius: Math.min(8, root.radius)
-        color: Qt.rgba(Color.background.r, Color.background.g, Color.background.b, 0.94)
+        color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.94)
         border.width: 1
         border.color: root.tint(0.12)
 
@@ -1387,6 +1442,13 @@ Item {
             value: root.radius + "px"
             onDecrease: root.setSetting("radius", Math.max(0, root.radius - 2))
             onIncrease: root.setSetting("radius", Math.min(40, root.radius + 2))
+          }
+          SettingRow {
+            label: strings.t("theme")
+            value: strings.t("theme." + root.theme)
+            readonly property var order: ["auto", "dark", "light"]
+            onDecrease: root.setSetting("theme", order[(order.indexOf(root.theme) + 2) % 3])
+            onIncrease: root.setSetting("theme", order[(order.indexOf(root.theme) + 1) % 3])
           }
           SettingRow {
             label: strings.t("dots")
@@ -1425,7 +1487,7 @@ Item {
       anchors.centerIn: parent
       textFormat: Text.PlainText
       text: btn.glyph
-      color: btn.active ? Color.accent : Color.muted
+      color: btn.active ? Color.accent : root.mutedColor
       font.family: root.fontFamily
       font.pixelSize: 14
     }
@@ -1444,7 +1506,7 @@ Item {
       anchors { left: parent.left; verticalCenter: parent.verticalCenter }
       textFormat: Text.PlainText
       text: row.label
-      color: Color.foreground
+      color: root.fgColor
       font.family: root.fontFamily
       font.pixelSize: 12
     }
@@ -1483,7 +1545,7 @@ Item {
       anchors.centerIn: parent
       textFormat: Text.PlainText
       text: tb.glyph
-      color: tb.active ? Color.accent : Color.foreground
+      color: tb.active ? Color.accent : root.fgColor
       font.family: root.fontFamily
       font.pixelSize: 13
       font.bold: tb.bold
@@ -1528,7 +1590,7 @@ Item {
       anchors { left: parent.left; leftMargin: 6; verticalCenter: parent.verticalCenter }
       textFormat: Text.PlainText
       text: link.label
-      color: linkMouse.containsMouse ? Color.accent : Color.foreground
+      color: linkMouse.containsMouse ? Color.accent : root.fgColor
       font.family: root.fontFamily
       font.pixelSize: 12
     }

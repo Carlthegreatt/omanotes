@@ -10,11 +10,13 @@ other windows on every workspace, and leaves the apps behind it clickable.
   image and text size, docked at the bottom. It stays until you middle-click
   the notch again.
 - **Drawing tabs.** Ctrl+D turns an empty tab into a drawing pad (or back
-  into a note). The format bar then holds pen, eraser, ink or accent colour,
-  pen size and clear. Strokes are drawn in your current theme's colours and
-  saved as an `.svg` you can open anywhere.
-- **Saved as you type.** Each tab is a Markdown file in
-  `~/Documents/Notes/Scratchpad`, named after its first line (kept short) and written a
+  into a note). The format bar then holds pen, eraser, a colour palette (ink
+  and accent follow the theme, plus six fixed colours), pen size and clear.
+  Each drawing is saved as an `.svg` you can open anywhere.
+- **Omarchy, dark or light.** Follows your Omarchy theme by default; Settings
+  can switch it to a fixed dark or light look.
+- **Saved as you type.** Each note is a Markdown file in
+  `~/Documents/Notes/Scratchpad/Notes`, named after its first line (kept short) and written a
   third of a second after you stop typing. Every save goes to disk in one
   step, so a crash never leaves a half-written note.
 - **Nothing is lost by accident.** A tab with text needs two presses to
@@ -79,7 +81,8 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 | Double-click the notch | Re-centre at the default size           |
 | Drag an edge         | Resize                                    |
 
-Settings: font size, background opacity, corner rounding, dot grid, new note,
+Settings: font size, background opacity, corner rounding, theme (Omarchy,
+dark or light), dot grid, new note,
 new drawing, open the notes folder, reset the window, notes list and guide.
 
 You can also open a menu directly, for example to bind the notes list to a
@@ -95,15 +98,18 @@ omarchy-shell shell summon carl.notes '{"modal":"format"}'   # show the format b
 
 ```
 ~/Documents/Notes/Scratchpad/
-├── <first line>.md      one file per note tab
-├── Drawing.svg          one file per drawing tab ("Drawing 2.svg", …)
-├── images/              pictures added with "Insert image" (wide ones scaled to 720px)
+├── Notes/
+│   ├── <first line>.md  one file per note tab
+│   └── images/          pictures added with "Insert image" (wide ones scaled to 720px)
+├── Drawings/
+│   └── Drawing.svg      one file per drawing tab ("Drawing 2.svg", …)
 ├── .scratchpad.json     tab order, window position and size, settings
 └── .trash/              closed notes, as "<title> ~<date>.md"
 ```
 
-If `.scratchpad.json` is lost, every `.md` file in the folder still opens as
-a tab. If it's damaged, a copy is kept as `.scratchpad.json.corrupt-<time>` and
+If `.scratchpad.json` is lost, every note and drawing still opens as a tab.
+Files from older versions, kept loose in the folder, are moved into `Notes/` and
+`Drawings/` on start (never over a file with the same name). If it's damaged, a copy is kept as `.scratchpad.json.corrupt-<time>` and
 it's rebuilt.
 
 ## Limits
