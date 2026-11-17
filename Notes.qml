@@ -15,7 +15,7 @@ import qs.Commons as Commons
 // images) and saves it back as Markdown, one paragraph per line. It edits
 // rich text; a hidden converter with a proportional font turns that into
 // Markdown, because Qt writes any monospace text (the theme font) as code.
-// A tab can instead be a drawing: an .svg file of pen strokes, drawn on a
+// A tab can instead be a canvas, for drawing: an .svg file of pen strokes, drawn on a
 // canvas in the theme's colours (Ctrl+D turns an empty tab into one).
 Item {
   id: root
@@ -28,7 +28,7 @@ Item {
   readonly property string notesDir: home + "/Documents/Notes/Scratchpad"
   readonly property string trashDir: notesDir + "/.trash"
   readonly property string textDir: notesDir + "/Notes"        // notes, and their images/
-  readonly property string drawDir: notesDir + "/Drawings"
+  readonly property string drawDir: notesDir + "/Canvases"
   function pathOf(file) { return (/\.svg$/i.test(file) ? drawDir : textDir) + "/" + file }
   readonly property string indexPath: notesDir + "/.scratchpad.json"
   readonly property string legacyPath: home + "/.local/state/omarchy/carl.notes.json"
@@ -54,6 +54,7 @@ Item {
   property var writeQueue: ({})     // path -> { busy, next }: one operation per file at a time
   property string saveError: ""
   property bool settingsOpen: false
+  property bool plusMenuOpen: false  // right-click on +
   property string modal: ""         // "", "notes" or "guide"
   property var noteEntries: []      // for the notes list: { name, path, trashed, tabIndex }
   readonly property bool isSaved: loaded && saveError === "" && pendingWrites === 0 && !saveTimer.running
@@ -268,7 +269,7 @@ Item {
     return name
   }
 
-  // Drawings are named "Drawing", "Drawing 2"… once, and keep that name.
+  // Canvases are named "Canvas", "Canvas 2"… once, and keep that name.
   function makeTab(text, draw) {
     var tab = { file: "", text: text || "", cursor: 0, dirty: !!text, onDisk: false, md: true }
     tab.file = draw ? uniqueName(strings.t("drawing"), -1, tabs, ".svg")
@@ -293,12 +294,12 @@ Item {
 
   // The folder must exist before anything is read or written; then list the
   // notes on disk so none is lost if the index is missing or out of date.
-  // Notes from before the Notes/ and Drawings/ folders move in once; -n never
+  // Notes from before the Notes/ and Canvases/ folders move in once; -n never
   // overwrites, so a clashing name stays where it was.
   Process {
-    command: ["sh", "-c", 'cd "$1" || exit 1; mkdir -p Notes Drawings .trash || exit 1\n'
+    command: ["sh", "-c", 'cd "$1" || exit 1; mkdir -p Notes Canvases .trash || exit 1\n'
       + 'for f in *.md; do [ -f "$f" ] && mv -n -- "$f" Notes/; done\n'
-      + 'for f in *.svg; do [ -f "$f" ] && mv -n -- "$f" Drawings/; done\n'
+      + 'for f in *.svg; do [ -f "$f" ] && mv -n -- "$f" Canvases/; done\n'
       + 'if [ -d images ]; then mkdir -p Notes/images; for f in images/*; do [ -e "$f" ] && mv -n -- "$f" Notes/images/; done; rmdir images 2>/dev/null; fi\n'
       + 'exit 0', "sh", root.notesDir]
     running: true
@@ -796,7 +797,7 @@ Item {
     var shift = event.modifiers & Qt.ShiftModifier
     if (event.key === Qt.Key_Escape) {
       if (root.modal !== "") root.modal = ""
-      else if (root.settingsOpen) root.settingsOpen = false
+      else if (root.settingsOpen || root.plusMenuOpen || root.paletteOpen) { root.settingsOpen = false; root.plusMenuOpen = false; root.paletteOpen = false }
       else if (root.confirmCloseIndex >= 0) root.confirmCloseIndex = -1
       else root.dismiss()
     } else if (ctrl && shift && event.key === Qt.Key_T) root.reopenTab()
@@ -1071,7 +1072,9 @@ Item {
         }
 
         IconButton {
+          id: plusButton
           glyph: "+"
+          onRightClicked: { root.settingsOpen = false; root.plusMenuOpen = !root.plusMenuOpen }
           onClicked: { root.newTab(); root.focusMain() }
         }
       }
@@ -1322,6 +1325,7 @@ Item {
       // ---- Pen colours, above the format bar ----
       Rectangle {
         visible: root.paletteOpen && root.drawing && formatBar.visible
+        z: 11
         anchors { bottom: formatBar.top; bottomMargin: 6; horizontalCenter: formatBar.horizontalCenter }
         width: paletteRow.width + 12
         height: paletteRow.height + 12
@@ -1480,9 +1484,39 @@ Item {
       ResizeEdge { edges: Qt.LeftEdge; x: 0; y: 14; width: 5; height: parent.height - 28; shape: Qt.SizeHorCursor }
       ResizeEdge { edges: Qt.RightEdge; x: parent.width - 5; y: 14; width: 5; height: parent.height - 28; shape: Qt.SizeHorCursor }
 
+      // A left click outside an open popover closes it, then carries on to
+      // whatever was clicked.
+      MouseArea {
+        anchors.fill: parent
+        z: 10
+        visible: root.settingsOpen || root.plusMenuOpen || root.paletteOpen
+        onPressed: function(m) { root.settingsOpen = false; root.plusMenuOpen = false; root.paletteOpen = false; m.accepted = false }
+      }
+
+      // ---- New tab menu: right-click + ----
+      Rectangle {
+        visible: root.plusMenuOpen
+        z: 11
+        x: Math.min(topBar.x + plusButton.x, parent.width - width - 8)
+        y: topBar.y + topBar.height + 4
+        width: 160
+        height: plusColumn.implicitHeight + 12
+        radius: Math.min(8, root.radius)
+        color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.96)
+        border.width: 1
+        border.color: root.tint(0.12)
+        Column {
+          id: plusColumn
+          anchors { fill: parent; margins: 6 }
+          LinkRow { label: strings.t("newNote"); onClicked: { root.plusMenuOpen = false; root.newTab(false); Qt.callLater(root.focusMain) } }
+          LinkRow { label: strings.t("newDrawing"); onClicked: { root.plusMenuOpen = false; root.newTab(true); Qt.callLater(root.focusMain) } }
+        }
+      }
+
       // ---- Settings popover: right-click the notch (or Ctrl+,) ----
       Rectangle {
         visible: root.settingsOpen
+        z: 11
         anchors { top: notch.bottom; horizontalCenter: parent.horizontalCenter; topMargin: 4 }
         width: 280
         height: settingsColumn.implicitHeight + 24
@@ -1533,10 +1567,10 @@ Item {
           LinkRow { label: strings.t("newNote"); onClicked: { root.settingsOpen = false; root.newTab(false); Qt.callLater(root.focusMain) } }
           LinkRow { label: strings.t("newDrawing"); onClicked: { root.settingsOpen = false; root.newTab(true); Qt.callLater(root.focusMain) } }
           LinkRow { label: strings.t("notes"); onClicked: root.showNotes() }
-          LinkRow { label: strings.t("openFolder"); onClicked: Quickshell.execDetached(["xdg-open", root.notesDir]) }
+          LinkRow { label: strings.t("openFolder"); onClicked: { root.settingsOpen = false; Quickshell.execDetached(["xdg-open", root.notesDir]) } }
           LinkRow {
             label: strings.t("resetWindow")
-            onClicked: root.resetGeometry()
+            onClicked: { root.settingsOpen = false; root.resetGeometry() }
           }
 
           LinkRow { label: strings.t("guide"); onClicked: { root.settingsOpen = false; root.modal = "guide" } }
@@ -1551,6 +1585,7 @@ Item {
     property string glyph
     property bool active: false
     signal clicked()
+    signal rightClicked()
     width: 28; height: 28
     radius: Math.min(6, root.radius)
     color: active || btnMouse.containsMouse ? root.tint(0.08) : "transparent"
@@ -1562,7 +1597,13 @@ Item {
       font.family: root.fontFamily
       font.pixelSize: 14
     }
-    MouseArea { id: btnMouse; anchors.fill: parent; hoverEnabled: true; onClicked: btn.clicked() }
+    MouseArea {
+      id: btnMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      acceptedButtons: Qt.LeftButton | Qt.RightButton
+      onClicked: function(m) { if (m.button === Qt.RightButton) btn.rightClicked(); else btn.clicked() }
+    }
   }
 
   component SettingRow: Item {

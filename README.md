@@ -9,10 +9,10 @@ other windows on every workspace, and leaves the apps behind it clickable.
   undo, redo, bold, italic, strikethrough, clear, cut, copy, paste, insert
   image and text size, docked at the bottom. It stays until you middle-click
   the notch again.
-- **Drawing tabs.** Ctrl+D turns an empty tab into a drawing pad (or back
+- **Canvas tabs.** Ctrl+D turns an empty tab into a canvas for drawing (or back
   into a note). The format bar then holds pen, eraser, a colour palette (ink
   and accent follow the theme, plus six fixed colours), pen size, a hand tool, zoom and clear. Scroll or middle-drag to move
-  around, Ctrl+scroll or pinch to zoom. Each drawing is saved as an `.svg` you can open anywhere.
+  around, Ctrl+scroll or pinch to zoom. Each canvas is saved as an `.svg` you can open anywhere.
 - **Omarchy, dark or light.** Follows your Omarchy theme by default; Settings
   can switch it to a fixed dark or light look.
 - **Saved as you type.** Each note is a Markdown file in
@@ -66,11 +66,11 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 | Esc                  | Hide (or close a menu)                    |
 | Ctrl+T / Ctrl+W      | New tab / close tab (twice if it has text) |
 | Ctrl+Shift+T         | Reopen the last closed tab                |
-| Ctrl+D               | Empty tab: note ⇄ drawing (a tab with content opens a new one) |
+| Ctrl+D               | Empty tab: note ⇄ canvas (a tab with content opens a new one) |
 | Ctrl+Tab, Ctrl+1–9   | Switch tabs                               |
 | Ctrl+O               | All notes, including closed ones          |
-| Ctrl+= / − / 0       | Text size bigger / smaller / reset (zoom on a drawing) |
-| Scroll / middle-drag | Move around a drawing (Ctrl+scroll or pinch zooms) |
+| Ctrl+= / − / 0       | Text size bigger / smaller / reset (zoom on a canvas) |
+| Scroll / middle-drag | Move around a canvas (Ctrl+scroll or pinch zooms) |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo                              |
 | Ctrl+B / Ctrl+I      | Bold / italic                             |
 | Ctrl+click a link    | Open it                                   |
@@ -84,7 +84,7 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 
 Settings: font size, background opacity, corner rounding, theme (Omarchy,
 dark or light), dot grid, new note,
-new drawing, open the notes folder, reset the window, notes list and guide.
+new canvas, open the notes folder, reset the window, notes list and guide.
 
 You can also open a menu directly, for example to bind the notes list to a
 key:
@@ -102,15 +102,15 @@ omarchy-shell shell summon carl.notes '{"modal":"format"}'   # show the format b
 ├── Notes/
 │   ├── <first line>.md  one file per note tab
 │   └── images/          pictures added with "Insert image" (wide ones scaled to 720px)
-├── Drawings/
-│   └── Drawing.svg      one file per drawing tab ("Drawing 2.svg", …)
+├── Canvases/
+│   └── Canvas.svg       one file per canvas tab ("Canvas 2.svg", …)
 ├── .scratchpad.json     tab order, window position and size, settings
 └── .trash/              closed notes, as "<title> ~<date>.md"
 ```
 
-If `.scratchpad.json` is lost, every note and drawing still opens as a tab.
+If `.scratchpad.json` is lost, every note and canvas still opens as a tab.
 Files from older versions, kept loose in the folder, are moved into `Notes/` and
-`Drawings/` on start (never over a file with the same name). If it's damaged, a copy is kept as `.scratchpad.json.corrupt-<time>` and
+`Canvases/` on start (never over a file with the same name). If it's damaged, a copy is kept as `.scratchpad.json.corrupt-<time>` and
 it's rebuilt.
 
 ## Limits
@@ -118,7 +118,7 @@ it's rebuilt.
 - Notes are Markdown, so text colours and fonts per word aren't available;
   bold, italic, strikethrough, links and images are.
 - After a save, a literal `*word*` typed as text reads back as italic.
-- The eraser removes whole strokes. Zoom and position aren't saved: a drawing
+- The eraser removes whole strokes. Zoom and position aren't saved: a canvas
   reopens at 100% after a shell restart.
 - Closed notes stay in `.trash` until you empty it yourself.
 - Typing in the third of a second before a shutdown or shell restart may not
