@@ -2,7 +2,7 @@
 
 A minimal, glassy scratch pad for [Omarchy](https://omarchy.org). Press
 **Super+Z** and a plain, see-through window fades in, with tabs at the top and
-lined, grid or dotted paper behind your text. It follows your Omarchy theme, floats above your
+a dot grid behind your text. It follows your Omarchy theme, floats above your
 other windows on every workspace, and leaves the apps behind it clickable.
 
 - **Formatting without clutter.** Right-click the notch for a format bar:
@@ -74,8 +74,7 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 | Double-click the notch | Re-centre at the default size           |
 | Drag an edge         | Resize                                    |
 
-Settings: font size, background opacity, corner rounding, background (blank,
-lines, grid or dots, lined up with the text), open the
+Settings: font size, background opacity, corner rounding, dot grid, open the
 notes folder, reset the window, notes list and guide.
 
 You can also open a menu directly, for example to bind the notes list to a

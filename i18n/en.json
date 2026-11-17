@@ -3,6 +3,9 @@
   "fontSize": "Font size",
   "opacity": "Opacity",
   "corners": "Corners",
+  "dots": "Dot grid",
+  "on": "On",
+  "off": "Off",
   "closeTab": "Close?",
   "openFolder": "Open notes folder",
   "resetWindow": "Reset size and position",
@@ -41,10 +44,5 @@
   "guide.notchMiddleKey": "Middle-click notch",
   "guide.notchMiddle": "Settings",
   "fmt.image": "Insert image",
-  "imageFiles": "Images",
-  "paper": "Background",
-  "paper.blank": "Blank",
-  "paper.lines": "Lines",
-  "paper.grid": "Grid",
-  "paper.dots": "Dots"
+  "imageFiles": "Images"
 }

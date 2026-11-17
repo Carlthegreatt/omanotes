@@ -29,8 +29,7 @@ Item {
   readonly property string legacyPath: home + "/.local/state/omarchy/carl.notes.json"
 
   // x/y < 0 means "centre on the screen".
-  readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, paper: "dots", toolbar: false, x: -1, y: -1, w: 760, h: 480 })
-  readonly property var papers: ["blank", "lines", "grid", "dots"]
+  readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, dots: true, toolbar: false, x: -1, y: -1, w: 760, h: 480 })
   readonly property int minW: 360
   readonly property int pad: 28     // one inset for tabs, text and the dot grid, on every side
   readonly property int minH: 220
@@ -174,9 +173,7 @@ Item {
     conv.textFormat = TextEdit.MarkdownText
     conv.text = md
     conv.textFormat = TextEdit.RichText
-    // No space between paragraphs: one line per paragraph, single-spaced like
-    // a plain note, so every line sits on the paper's line height.
-    var html = cleanHtml(conv.text).replace(/margin-top:\d+px;/g, "margin-top:0px;").replace(/margin-bottom:\d+px;/g, "margin-bottom:0px;")
+    var html = cleanHtml(conv.text)
     conv.text = ""
     return html
   }
@@ -271,8 +268,6 @@ Item {
       var v = raw ? raw[k] : undefined
       if (typeof v !== typeof defaults[k] || (typeof v === "number" && !isFinite(v))) v = defaults[k]
       if (limits[k]) v = Math.round(Math.max(limits[k][0], Math.min(limits[k][1], v)) * 100) / 100
-      if (k === "paper" && papers.indexOf(v) < 0)
-        v = raw && raw.dots === false ? "blank" : defaults.paper // older settings had dots on/off
       s[k] = v
     }
     return s
@@ -710,50 +705,22 @@ Item {
       color: Qt.rgba(Color.background.r, Color.background.g, Color.background.b, root.settings.opacity)
       clip: true
 
-      // Paper: blank, ruled lines, grid or dots. Spaced at the text's own line
-      // height and scrolled with it, so each line of text sits on a rule.
-      TextEdit {
-        id: lineProbe
-        visible: false
-        textFormat: TextEdit.RichText
-        font: editor.font
-        text: "<p>x</p><p>x</p>"
-        readonly property rect first: positionToRectangle(0)
-        readonly property real step: Math.max(8, positionToRectangle(2).y - first.y)
-      }
-
+      // Dot grid, fixed behind the text like paper.
       Canvas {
-        id: paper
         anchors.fill: parent
-        visible: root.settings.paper !== "blank"
-        property string style: root.settings.paper
-        property real step: lineProbe.step
-        property real areaTop: flick.y                               // writing area
-        property real originY: flick.y + lineProbe.first.y + lineProbe.first.height + 3 - flick.contentY
-        property color ink: root.tint(style === "dots" ? 0.16 : 0.07)
-        onStyleChanged: requestPaint()
-        onStepChanged: requestPaint()
-        onOriginYChanged: requestPaint()
-        onInkChanged: requestPaint()
+        visible: root.settings.dots
+        property color dotColor: root.tint(0.14)
+        onDotColorChanged: requestPaint()
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         onPaint: {
           var ctx = getContext("2d")
           ctx.reset()
-          if (style === "blank") return
-          var bottom = height - 6
-          var y0 = originY - Math.ceil((originY - areaTop) / step) * step     // first rule inside the area
-          // Columns line up with the text's left edge and repeat across.
-          var x0 = flick.x - Math.floor(flick.x / step) * step
-          ctx.fillStyle = ink
-          if (style === "dots") {
-            for (var y = y0; y < bottom; y += step)
-              for (var x = x0; x < width; x += step) ctx.fillRect(Math.round(x) - 0.75, Math.round(y) - 0.75, 1.5, 1.5)
-            return
-          }
-          for (var ly = y0; ly < bottom; ly += step) ctx.fillRect(0, Math.round(ly), width, 1)
-          if (style === "grid")
-            for (var gx = x0; gx < width; gx += step) ctx.fillRect(Math.round(gx), areaTop, 1, bottom - areaTop)
+          ctx.fillStyle = dotColor
+          var ox = (width % 24) / 2 + 12, oy = (height % 24) / 2 + 12
+          for (var x = ox; x < width - 6; x += 24)
+            for (var y = oy; y < height - 6; y += 24)
+              ctx.fillRect(x, y, 1.5, 1.5)
         }
       }
 
@@ -1174,11 +1141,10 @@ Item {
             onIncrease: root.setSetting("radius", Math.min(40, root.radius + 2))
           }
           SettingRow {
-            label: strings.t("paper")
-            value: strings.t("paper." + root.settings.paper)
-            readonly property int at: root.papers.indexOf(root.settings.paper)
-            onDecrease: root.setSetting("paper", root.papers[(at + root.papers.length - 1) % root.papers.length])
-            onIncrease: root.setSetting("paper", root.papers[(at + 1) % root.papers.length])
+            label: strings.t("dots")
+            value: root.settings.dots ? strings.t("on") : strings.t("off")
+            onDecrease: root.setSetting("dots", !root.settings.dots)
+            onIncrease: root.setSetting("dots", !root.settings.dots)
           }
 
           Rectangle { width: parent.width; height: 1; color: root.tint(0.08) }
