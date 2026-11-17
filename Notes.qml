@@ -705,22 +705,41 @@ Item {
       color: Qt.rgba(Color.background.r, Color.background.g, Color.background.b, root.settings.opacity)
       clip: true
 
-      // Dot grid, fixed behind the text like paper.
+      // Dot grid lined up with the text: one row under each line, columns from
+      // the text's left edge, spaced by the real line step and scrolled with it.
+      TextEdit {
+        id: lineProbe
+        visible: false
+        textFormat: TextEdit.RichText
+        font: editor.font
+        Component.onCompleted: text = root.markdownToHtml("x\n\nx") // same paragraph spacing as a note
+        // contentHeight makes these re-measure once the text is laid out, and on font changes.
+        readonly property rect first: { contentHeight; return positionToRectangle(0) }
+        readonly property real step: { contentHeight; return Math.max(8, positionToRectangle(2).y - positionToRectangle(0).y) }
+      }
+
       Canvas {
+        id: dots
         anchors.fill: parent
         visible: root.settings.dots
         property color dotColor: root.tint(0.14)
+        property real step: lineProbe.step
+        property real originX: flick.x
+        property real originY: flick.y + lineProbe.first.y + lineProbe.first.height + 2 - flick.contentY
         onDotColorChanged: requestPaint()
+        onStepChanged: requestPaint()
+        onOriginYChanged: requestPaint()
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         onPaint: {
           var ctx = getContext("2d")
           ctx.reset()
           ctx.fillStyle = dotColor
-          var ox = (width % 24) / 2 + 12, oy = (height % 24) / 2 + 12
-          for (var x = ox; x < width - 6; x += 24)
-            for (var y = oy; y < height - 6; y += 24)
-              ctx.fillRect(x, y, 1.5, 1.5)
+          var x0 = originX - Math.floor((originX - 6) / step) * step
+          var y0 = originY - Math.floor((originY - 6) / step) * step
+          for (var x = x0; x < width - 6; x += step)
+            for (var y = y0; y < height - 6; y += step)
+              ctx.fillRect(Math.round(x) - 0.75, Math.round(y) - 0.75, 1.5, 1.5)
         }
       }
 
