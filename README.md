@@ -1,0 +1,103 @@
+# Omanotes
+
+A minimal, glassy scratch pad for [Omarchy](https://omarchy.org). Press
+**Super+Z** and a plain, see-through window fades in, with tabs at the top and
+a dot grid behind your text. It follows your Omarchy theme, floats above your
+other windows on every workspace, and leaves the apps behind it clickable.
+
+- **Saved as you type.** Each tab is a Markdown file in
+  `~/Documents/Notes/Scratchpad`, named after its first line and written a
+  third of a second after you stop typing. Every save goes to disk in one
+  step, so a crash never leaves a half-written note.
+- **Nothing is lost by accident.** A tab with text needs two presses to
+  close, and closed notes go to `.trash` in the same folder, where the notes
+  list (Ctrl+O) can bring them back.
+- **Moves and resizes like any floating window.** Drag the notch at the top
+  to move it, or drag any edge to resize. It reopens where you left it.
+- **Quiet save indicator.** The notch turns the accent colour when
+  everything is on disk.
+
+## Install
+
+```sh
+omarchy plugin add https://github.com/Carlthegreatt/omanotes --enable
+```
+
+Then add the key and the window rule to your Hyprland config.
+
+`~/.config/hypr/bindings.lua`:
+
+```lua
+-- Omanotes. SUPER+Z is free by default.
+o.bind("SUPER + Z", "Notes", "omarchy-shell shell toggle carl.notes '{}'")
+```
+
+`~/.config/hypr/looknfeel.lua` (or any file your `hyprland.lua` loads):
+
+```lua
+-- Omanotes: a floating window pinned to every workspace. The plugin sets its
+-- position and rounding itself just before each opening.
+o.window({ title = "^carl-notes$" }, {
+  float = true,
+  pin = true,
+  border_size = 0,
+  no_shadow = true,
+  animation = "popin 100%", -- never scales, so opening and hiding is a plain fade
+})
+```
+
+Check the config with `hyprctl reload && hyprctl configerrors`.
+
+## Use
+
+| Key or action        | What it does                              |
+| -------------------- | ----------------------------------------- |
+| Super+Z              | Show or hide the notes                    |
+| Esc                  | Hide (or close a menu)                    |
+| Ctrl+T / Ctrl+W      | New tab / close tab (twice if it has text) |
+| Ctrl+Shift+T         | Reopen the last closed tab                |
+| Ctrl+Tab, Ctrl+1–9   | Switch tabs                               |
+| Ctrl+O               | All notes, including closed ones          |
+| Ctrl+= / − / 0       | Text size bigger / smaller / reset        |
+| Ctrl+S               | Save now (it also autosaves)              |
+| Ctrl+, or right-click the notch | Settings                       |
+| F1                   | Guide                                     |
+| Drag the notch       | Move the window                           |
+| Double-click the notch | Re-centre at the default size           |
+| Drag an edge         | Resize                                    |
+
+Settings: font size, background opacity, corner rounding, dot grid, open the
+notes folder, reset the window, notes list and guide.
+
+You can also open a menu directly, for example to bind the notes list to a
+key:
+
+```sh
+omarchy-shell shell summon carl.notes '{"modal":"notes"}'
+omarchy-shell shell summon carl.notes '{"modal":"guide"}'
+```
+
+## Files
+
+```
+~/Documents/Notes/Scratchpad/
+├── <first line>.md      one file per tab
+├── .scratchpad.json     tab order, window position and size, settings
+└── .trash/              closed notes, as "<title> ~<date>.md"
+```
+
+If `.scratchpad.json` is lost, every `.md` file in the folder still opens as
+a tab. If it's damaged, a copy is kept as `.scratchpad.json.corrupt-<time>` and
+it's rebuilt.
+
+## Limits
+
+- Closed notes stay in `.trash` until you empty it yourself.
+- Typing in the third of a second before a shutdown or shell restart may not
+  be saved.
+- Pinning keeps the window above tiled windows; another floating window you
+  click can still come in front of it.
+
+## License
+
+MIT
