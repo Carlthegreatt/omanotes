@@ -35,15 +35,6 @@
   "guide.dotKey": "Notch colour",
   "guide.dot": "Accent when everything is saved",
   "imageError": "Couldn't add that image",
-  "fmt.undo": "Undo",
-  "fmt.redo": "Redo",
-  "fmt.bold": "Bold",
-  "fmt.italic": "Italic",
-  "fmt.strike": "Strikethrough",
-  "fmt.clear": "Clear formatting",
-  "fmt.cut": "Cut",
-  "fmt.copy": "Copy",
-  "fmt.paste": "Paste",
   "guide.undo": "Undo / redo",
   "guide.boldItalic": "Bold / italic",
   "guide.rightKey": "Right-click notch",
@@ -53,7 +44,5 @@
   "guide.notchMiddleKey": "Middle-click notch",
   "guide.notchMiddle": "Settings",
   "fmt.image": "Insert image",
-  "fmt.smaller": "Smaller text",
-  "fmt.bigger": "Bigger text",
   "imageFiles": "Images"
 }

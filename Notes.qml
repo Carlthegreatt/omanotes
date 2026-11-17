@@ -922,50 +922,57 @@ Item {
         font.pixelSize: 11
       }
 
-      // ---- Format bar: docked under the tabs; right-click the notch to show or hide ----
-      Flow {
+      // ---- Format bar: a centred pill under the tabs; right-click the notch to show or hide ----
+      Rectangle {
         id: formatBar
         visible: root.settings.toolbar
-        anchors { top: topBar.bottom; left: parent.left; right: parent.right; topMargin: 6; leftMargin: root.pad - 10; rightMargin: root.pad - 10 }
-        spacing: 2
+        readonly property real avail: card.width - 2 * root.pad
+        anchors { top: topBar.bottom; topMargin: 8; horizontalCenter: parent.horizontalCenter }
+        width: formatRow.width + 12
+        height: formatRow.height + 8
+        radius: Math.min(10, root.radius)
+        color: root.tint(0.05)
+        border.width: 1
+        border.color: root.tint(0.07)
 
-        FmtButton { glyph: "󰕌"; tip: strings.t("fmt.undo"); enabled: editor.canUndo; onClicked: { editor.undo(); root.markEdited() } }
-        FmtButton { glyph: "󰑎"; tip: strings.t("fmt.redo"); enabled: editor.canRedo; onClicked: { editor.redo(); root.markEdited() } }
-        FmtSeparator {}
-        FmtButton { glyph: "B"; bold: true; tip: strings.t("fmt.bold"); active: editor.cursorSelection.font.bold; onClicked: root.toggleFont("bold") }
-        FmtButton { glyph: "I"; italic: true; tip: strings.t("fmt.italic"); active: editor.cursorSelection.font.italic; onClicked: root.toggleFont("italic") }
-        FmtButton { glyph: "S"; strike: true; tip: strings.t("fmt.strike"); active: editor.cursorSelection.font.strikeout; onClicked: root.toggleFont("strikeout") }
-        FmtButton { glyph: "󰇾"; tip: strings.t("fmt.clear"); onClicked: root.clearFormatting() }
-        FmtSeparator {}
-        FmtButton { glyph: ""; tip: strings.t("fmt.cut"); enabled: editor.selectedText !== ""; onClicked: { editor.cut(); root.markEdited() } }
-        FmtButton { glyph: ""; tip: strings.t("fmt.copy"); enabled: editor.selectedText !== ""; onClicked: editor.copy() }
-        FmtButton { glyph: ""; tip: strings.t("fmt.paste"); enabled: editor.canPaste; onClicked: { editor.paste(); root.markEdited() } }
-        FmtSeparator {}
-        FmtButton { glyph: ""; tip: strings.t("fmt.image"); onClicked: root.pickImage() }
-        FmtSeparator {}
-        FmtButton { glyph: "−"; tip: strings.t("fmt.smaller"); onClicked: root.setFontSize(root.settings.fontSize - 1) }
-        Text {
-          width: 34; height: 28
-          horizontalAlignment: Text.AlignHCenter
-          verticalAlignment: Text.AlignVCenter
-          textFormat: Text.PlainText
-          text: root.settings.fontSize
-          color: Color.accent
-          font.family: root.fontFamily
-          font.pixelSize: 12
-        }
-        FmtButton { glyph: "+"; tip: strings.t("fmt.bigger"); onClicked: root.setFontSize(root.settings.fontSize + 1) }
-        Text {
-          id: formatTip
-          property string tipText: ""
-          height: 28
-          leftPadding: 8
-          verticalAlignment: Text.AlignVCenter
-          textFormat: Text.PlainText
-          text: tipText
-          color: root.tint(0.45)
-          font.family: root.fontFamily
-          font.pixelSize: 10
+        // Wraps onto a second line inside the pill when the window is narrow.
+        Flow {
+          id: formatRow
+          readonly property real fullWidth: {
+            var w = 0
+            for (var i = 0; i < children.length; i++) w += children[i].width
+            return w + spacing * Math.max(0, children.length - 1)
+          }
+          anchors.centerIn: parent
+          width: Math.min(fullWidth, formatBar.avail - 12)
+          spacing: 2
+
+            FmtButton { glyph: "󰕌"; enabled: editor.canUndo; onClicked: { editor.undo(); root.markEdited() } }
+            FmtButton { glyph: "󰑎"; enabled: editor.canRedo; onClicked: { editor.redo(); root.markEdited() } }
+            FmtSeparator {}
+            FmtButton { glyph: "B"; bold: true; active: editor.cursorSelection.font.bold; onClicked: root.toggleFont("bold") }
+            FmtButton { glyph: "I"; italic: true; active: editor.cursorSelection.font.italic; onClicked: root.toggleFont("italic") }
+            FmtButton { glyph: "S"; strike: true; active: editor.cursorSelection.font.strikeout; onClicked: root.toggleFont("strikeout") }
+            FmtButton { glyph: "󰇾"; onClicked: root.clearFormatting() }
+            FmtSeparator {}
+            FmtButton { glyph: ""; enabled: editor.selectedText !== ""; onClicked: { editor.cut(); root.markEdited() } }
+            FmtButton { glyph: ""; enabled: editor.selectedText !== ""; onClicked: editor.copy() }
+            FmtButton { glyph: ""; enabled: editor.canPaste; onClicked: { editor.paste(); root.markEdited() } }
+            FmtSeparator {}
+            FmtButton { glyph: ""; onClicked: root.pickImage() }
+            FmtSeparator {}
+            FmtButton { glyph: "−"; onClicked: root.setFontSize(root.settings.fontSize - 1) }
+            Text {
+              width: 34; height: 28
+              horizontalAlignment: Text.AlignHCenter
+              verticalAlignment: Text.AlignVCenter
+              textFormat: Text.PlainText
+              text: root.settings.fontSize
+              color: Color.accent
+              font.family: root.fontFamily
+              font.pixelSize: 12
+            }
+            FmtButton { glyph: "+"; onClicked: root.setFontSize(root.settings.fontSize + 1) }
         }
       }
 
@@ -1209,11 +1216,9 @@ Item {
     }
   }
 
-  // A format-bar button; shows its name under the bar while hovered.
   component FmtButton: Rectangle {
     id: tb
     property string glyph
-    property string tip
     property bool active: false
     property bool bold: false
     property bool italic: false
@@ -1222,14 +1227,14 @@ Item {
     width: 28; height: 28
     radius: Math.min(6, root.radius)
     opacity: enabled ? 1 : 0.35
-    color: active ? root.tint(0.1) : (tbMouse.containsMouse ? root.tint(0.06) : "transparent")
+    color: active ? root.tint(0.12) : (tbMouse.containsMouse ? root.tint(0.07) : "transparent")
     Text {
       anchors.centerIn: parent
       textFormat: Text.PlainText
       text: tb.glyph
       color: tb.active ? Color.accent : Color.foreground
       font.family: root.fontFamily
-      font.pixelSize: 14
+      font.pixelSize: 13
       font.bold: tb.bold
       font.italic: tb.italic
       font.strikeout: tb.strike
@@ -1238,7 +1243,6 @@ Item {
       id: tbMouse
       anchors.fill: parent
       hoverEnabled: true
-      onContainsMouseChanged: formatTip.tipText = containsMouse ? tb.tip : ""
       onClicked: { if (tb.enabled) tb.clicked(); editor.forceActiveFocus() }
     }
   }
