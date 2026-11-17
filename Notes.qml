@@ -15,6 +15,8 @@ import qs.Commons as Commons
 // images) and saves it back as Markdown, one paragraph per line. It edits
 // rich text; a hidden converter with a proportional font turns that into
 // Markdown, because Qt writes any monospace text (the theme font) as code.
+// A tab can instead be a drawing: an .svg file of pen strokes, drawn on a
+// canvas in the theme's colours (Ctrl+D turns an empty tab into one).
 Item {
   id: root
 
@@ -56,6 +58,10 @@ Item {
   property bool editorDirty: false  // the editor changed since its text was last copied into the tab
   property bool loadingText: false  // set while showCurrent() fills the editor
 
+
+  readonly property bool drawing: { revision; return isDraw(tabs[current]) }
+  function isDraw(tab) { return !!tab && /\.svg$/i.test(tab.file) }
+  function focusMain() { (drawing ? pad : editor).forceActiveFocus() }
 
   readonly property int radius: settings.radius
   readonly property string fontFamily: Style.font.family
@@ -209,7 +215,7 @@ Item {
   function firstLine(index) {
     revision // dependency
     var tab = tabs[index]
-    if (!tab) return ""
+    if (!tab || isDraw(tab)) return ""
     if (index === current && loaded) {
       var blocks = editor.getText(0, Math.min(editor.length, 400)).split(" ")
       for (var b = 0; b < blocks.length; b++) {
@@ -244,18 +250,21 @@ Item {
   }
 
   // `base`.md, or `base` 2.md, 3… when another tab already uses the name.
-  function uniqueName(base, skip, list) {
+  function uniqueName(base, skip, list, ext) {
+    ext = ext || ".md"
     var taken = function(name) {
       return list.some(function(t, i) { return i !== skip && t.file.toLowerCase() === name.toLowerCase() })
     }
-    var name = base + ".md", n = 2
-    while (taken(name)) name = base + " " + (n++) + ".md"
+    var name = base + ext, n = 2
+    while (taken(name)) name = base + " " + (n++) + ext
     return name
   }
 
-  function makeTab(text) {
+  // Drawings are named "Drawing", "Drawing 2"… once, and keep that name.
+  function makeTab(text, draw) {
     var tab = { file: "", text: text || "", cursor: 0, dirty: !!text, onDisk: false, md: true }
-    tab.file = uniqueName(baseName(markdownFirstLine(tab.text)), -1, tabs)
+    tab.file = draw ? uniqueName(strings.t("drawing"), -1, tabs, ".svg")
+                    : uniqueName(baseName(markdownFirstLine(tab.text)), -1, tabs)
     return tab
   }
 
@@ -282,7 +291,7 @@ Item {
   }
   Process {
     id: listProc
-    command: ["find", root.notesDir, "-maxdepth", "1", "-type", "f", "-name", "*.md", "-printf", "%f\\n"]
+    command: ["find", root.notesDir, "-maxdepth", "1", "-type", "f", "(", "-name", "*.md", "-o", "-name", "*.svg", ")", "-printf", "%f\\n"]
     stdout: StdioCollector { id: listOut }
     onExited: root.load(listOut.text.split("\n").filter(function(f) { return f !== "" }).sort())
   }
@@ -331,7 +340,7 @@ Item {
 
   // Copy the editor's Markdown into the current tab (only when it changed).
   function syncCurrent() {
-    if (!loaded || !editorDirty || !tabs[current]) return
+    if (!loaded || !editorDirty || !tabs[current] || drawing) return
     editorDirty = false
     var md = serialize()
     if (md !== tabs[current].text) { tabs[current].text = md; tabs[current].dirty = true }
@@ -347,7 +356,7 @@ Item {
     var renamed = false
     for (var i = 0; i < tabs.length; i++) {
       var tab = tabs[i], old = null
-      var want = uniqueName(baseName(firstLine(i)), i, tabs)
+      var want = isDraw(tab) ? tab.file : uniqueName(baseName(firstLine(i)), i, tabs)
       if (want !== tab.file) {
         // A rename that only changes letter case writes in place, so the old copy isn't deleted.
         if (tab.onDisk && want.toLowerCase() !== tab.file.toLowerCase()) old = notesDir + "/" + tab.file
@@ -373,6 +382,17 @@ Item {
   // ---- Tabs --------------------------------------------------------------
   function showCurrent() {
     var tab = tabs[current]
+    if (isDraw(tab)) {
+      if (!tab.strokes) tab.strokes = parseSvg(tab.text)
+      strokes = tab.strokes
+      undoStack = []; redoStack = []
+      loadingText = true
+      editor.text = ""
+      loadingText = false
+      editorDirty = false
+      revision++
+      return
+    }
     if (!tab.md) {
       // First time a plain note is shown: convert it, and rewrite the file as Markdown.
       tab.text = plainToMarkdown(tab.text)
@@ -389,7 +409,7 @@ Item {
   }
 
   function title(index) {
-    var line = firstLine(index)
+    var line = isDraw(tabs[index]) ? tabs[index].file.replace(/\.svg$/i, "") : firstLine(index)
     if (!line) return strings.t("untitled")
     return line.length > 20 ? line.slice(0, 19) + "…" : line
   }
@@ -404,10 +424,10 @@ Item {
     scheduleSave()
   }
 
-  function newTab() {
+  function newTab(draw) {
     syncCurrent()
     tabs[current].cursor = editor.cursorPosition
-    tabs = tabs.concat([makeTab("")])
+    tabs = tabs.concat([makeTab("", draw)])
     current = tabs.length - 1
     showCurrent()
     scheduleSave()
@@ -430,9 +450,9 @@ Item {
     var original = notesDir + "/" + tab.file
     if (tab.text.trim() !== "") {
       var stamp = Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss")
-      writeFile(trashDir + "/" + tab.file.replace(/\.md$/, " ~" + stamp + ".md"), tab.text,
+      writeFile(trashDir + "/" + tab.file.replace(/(\.\w+)$/, " ~" + stamp + "$1"), tab.text,
                 tab.onDisk ? function() { removeIfUnused(original) } : null)
-      closedStack = closedStack.concat([{ text: tab.text, cursor: tab.cursor }])
+      closedStack = closedStack.concat([{ text: tab.text, cursor: tab.cursor, draw: isDraw(tab) }])
     }
     var next = tabs.slice()
     next.splice(index, 1)
@@ -453,12 +473,147 @@ Item {
     closedStack = stack
     syncCurrent()
     tabs[current].cursor = editor.cursorPosition
-    var tab = makeTab(last.text)
+    var tab = makeTab(last.text, last.draw)
     tab.cursor = last.cursor
     tabs = tabs.concat([tab])
     current = tabs.length - 1
     showCurrent()
     scheduleSave()
+  }
+
+  // An empty tab switches between note and drawing; one with content keeps
+  // it, and a new tab of the other kind opens instead.
+  function toggleKind() {
+    syncCurrent()
+    var tab = tabs[current], draw = !isDraw(tab)
+    if (tab.text.trim() !== "") newTab(draw)
+    else {
+      var next = tabs.slice()
+      next[current] = makeTab("", draw)
+      tabs = next
+      if (tab.onDisk) removeIfUnused(notesDir + "/" + tab.file)
+      showCurrent()
+      scheduleSave()
+    }
+    Qt.callLater(focusMain)
+  }
+
+  // ---- Drawing -------------------------------------------------------------
+  // A stroke is { c: "ink" | "accent", w: width, pts: [x, y, x, y, …] } in pad
+  // pixels. The .svg keeps the colours of the theme it was saved in, but the
+  // pad always draws ink and accent in the current theme.
+  property var strokes: []
+  property var undoStack: []
+  property var redoStack: []
+  property string drawTool: "pen"   // or "eraser"
+  property string drawColor: "ink"
+  property int drawWidth: 3
+  property var liveStroke: null
+  property var gestureStart: null
+
+  function strokeColor(s) { return s.c === "accent" ? Color.accent : Color.foreground }
+
+  function setStrokes(next) {
+    strokes = next
+    var tab = tabs[current]
+    tab.strokes = next
+    tab.text = svgText(next)
+    tab.dirty = true
+    if (confirmCloseIndex === current) confirmCloseIndex = -1
+    scheduleSave()
+  }
+
+  function pushUndo(before) { undoStack = undoStack.concat([before]).slice(-100); redoStack = [] }
+  function undoDraw() { if (!undoStack.length) return; redoStack = redoStack.concat([strokes]); setStrokes(undoStack[undoStack.length - 1]); undoStack = undoStack.slice(0, -1) }
+  function redoDraw() { if (!redoStack.length) return; undoStack = undoStack.concat([strokes]); setStrokes(redoStack[redoStack.length - 1]); redoStack = redoStack.slice(0, -1) }
+  function clearDrawing() { if (!strokes.length) return; pushUndo(strokes); setStrokes([]) }
+
+  function penDown(x, y) {
+    gestureStart = strokes
+    liveStroke = null
+    if (drawTool === "eraser") { eraseAt(x, y); return }
+    x = Math.round(x * 10) / 10; y = Math.round(y * 10) / 10
+    liveStroke = { c: drawColor, w: drawWidth, pts: [x, y, x, y] } // a tap leaves a dot
+    live.requestPaint()
+  }
+
+  function penMove(x, y) {
+    if (drawTool === "eraser") { eraseAt(x, y); return }
+    if (!liveStroke) return
+    var p = liveStroke.pts
+    if (Math.abs(x - p[p.length - 2]) + Math.abs(y - p[p.length - 1]) < 1.5) return
+    p.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10)
+    live.requestPaint()
+  }
+
+  function penUp() {
+    if (!gestureStart) return
+    // The live copy stays on screen until the pad has painted the stroke.
+    if (liveStroke) { pushUndo(strokes); setStrokes(strokes.concat([liveStroke])) }
+    else if (gestureStart && strokes !== gestureStart) pushUndo(gestureStart)
+    gestureStart = null
+  }
+
+  // The eraser removes whole strokes it touches.
+  function eraseAt(x, y) {
+    var next = strokes.filter(function(s) {
+      var r = s.w / 2 + 6
+      for (var i = 0; i < s.pts.length; i += 2)
+        if (Math.abs(s.pts[i] - x) < r && Math.abs(s.pts[i + 1] - y) < r) return false
+      return true
+    })
+    if (next.length !== strokes.length) setStrokes(next)
+  }
+
+  function paintStroke(ctx, s) {
+    // Canvas skips zero-length lines, so a tap is drawn as a round dot.
+    if (s.pts.length === 4 && s.pts[0] === s.pts[2] && s.pts[1] === s.pts[3]) {
+      ctx.fillStyle = strokeColor(s)
+      ctx.beginPath()
+      ctx.arc(s.pts[0], s.pts[1], s.w / 2, 0, 2 * Math.PI)
+      ctx.fill()
+      return
+    }
+    ctx.strokeStyle = strokeColor(s)
+    ctx.lineWidth = s.w
+    ctx.beginPath()
+    ctx.moveTo(s.pts[0], s.pts[1])
+    for (var i = 2; i < s.pts.length; i += 2) ctx.lineTo(s.pts[i], s.pts[i + 1])
+    ctx.stroke()
+  }
+
+  function svgText(list) {
+    if (!list.length) return ""
+    var w = 0, h = 0, body = ""
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i], pairs = []
+      for (var j = 0; j < s.pts.length; j += 2) {
+        w = Math.max(w, s.pts[j] + s.w); h = Math.max(h, s.pts[j + 1] + s.w)
+        pairs.push(s.pts[j] + "," + s.pts[j + 1])
+      }
+      body += '<polyline class="' + s.c + '" stroke="' + strokeColor(s) + '" stroke-width="' + s.w + '" points="' + pairs.join(" ") + '"/>\n'
+    }
+    w = Math.ceil(w + 8); h = Math.ceil(h + 8)
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">\n'
+      + '<rect width="100%" height="100%" fill="' + Color.background + '"/>\n'
+      + '<g fill="none" stroke-linecap="round" stroke-linejoin="round">\n' + body + '</g>\n</svg>\n'
+  }
+
+  // Reads back what svgText wrote; anything else in the file is ignored.
+  function parseSvg(text) {
+    var out = [], re = /<polyline class="(\w+)"[^>]*?stroke-width="([\d.]+)"[^>]*?points="([^"]*)"/g, m
+    while ((m = re.exec(String(text || "")))) {
+      var pts = m[3].trim().split(/[\s,]+/).map(Number).filter(isFinite)
+      if (pts.length % 2) pts.pop()
+      if (pts.length === 2) pts.push(pts[0], pts[1])
+      if (pts.length) out.push({ c: m[1] === "accent" ? "accent" : "ink", w: Math.max(1, Math.min(40, Number(m[2]) || 3)), pts: pts })
+    }
+    return out
+  }
+
+  Component.onCompleted: {
+    var sample = [{ c: "ink", w: 3, pts: [1, 2, 3.5, 4] }, { c: "accent", w: 8, pts: [5, 5, 5, 5] }]
+    console.assert(JSON.stringify(parseSvg(svgText(sample))) === JSON.stringify(sample), "carl.notes: drawing save/load round trip failed")
   }
 
   // ---- Notes list (Ctrl+O) ----------------------------------------------
@@ -471,7 +626,7 @@ Item {
 
   Process {
     id: notesListProc
-    command: ["find", root.notesDir, root.trashDir, "-maxdepth", "1", "-type", "f", "-name", "*.md", "-printf", "%T@\\t%h\\t%f\\n"]
+    command: ["find", root.notesDir, root.trashDir, "-maxdepth", "1", "-type", "f", "(", "-name", "*.md", "-o", "-name", "*.svg", ")", "-printf", "%T@\\t%h\\t%f\\n"]
     stdout: StdioCollector {
       onStreamFinished: {
         var rows = text.split("\n").filter(function(r) { return r !== "" }).map(function(r) {
@@ -489,7 +644,9 @@ Item {
             if (!trashed && root.tabs.some(function(t) { return t.file === rows[k].file })) continue
             var path = rows[k].dir + "/" + rows[k].file
             // Show the note's first line; older notes were saved under generated names.
-            out.push({ name: root.baseName(root.markdownFirstLine(root.readFile(path))), path: path, trashed: trashed, tabIndex: -1 })
+            var name = /\.svg$/i.test(path) ? rows[k].file.replace(/( ~\d{8}-\d{6})?\.svg$/i, "")
+                                              : root.baseName(root.markdownFirstLine(root.readFile(path)))
+            out.push({ name: name, path: path, trashed: trashed, tabIndex: -1 })
           }
         }
         root.noteEntries = out
@@ -499,7 +656,7 @@ Item {
 
   function openEntry(entry) {
     modal = ""
-    if (entry.tabIndex >= 0) { selectTab(entry.tabIndex); editor.forceActiveFocus(); return }
+    if (entry.tabIndex >= 0) { selectTab(entry.tabIndex); root.focusMain(); return }
     if (!entry.path) return
     var text = readFile(entry.path)
     syncCurrent()
@@ -507,7 +664,7 @@ Item {
     var tab
     if (entry.trashed) {
       // Restore: write it back into the folder, then drop the closed copy.
-      tab = makeTab(text)
+      tab = makeTab(text, /\.svg$/i.test(entry.path))
       tab.dirty = false
       tab.onDisk = true
       writeFile(notesDir + "/" + tab.file, text, function() { removeFile(entry.path) })
@@ -518,7 +675,7 @@ Item {
     current = tabs.length - 1
     showCurrent()
     scheduleSave()
-    editor.forceActiveFocus()
+    root.focusMain()
   }
 
   // ---- Formatting (right-click bar, Ctrl+B / Ctrl+I) ------------------------
@@ -584,14 +741,48 @@ Item {
       editor.insert(Math.min(root.insertPos, editor.length),
                     " <img src=\"" + root.escapeHtml(encodeURI(root.pendingImage)) + "\" alt=\"image\"> ")
       root.markEdited()
-      editor.forceActiveFocus()
+      root.focusMain()
     }
+  }
+
+  // Shortcuts for both the editor and the drawing pad.
+  function handleKey(event) {
+    var ctrl = event.modifiers & Qt.ControlModifier
+    var shift = event.modifiers & Qt.ShiftModifier
+    if (event.key === Qt.Key_Escape) {
+      if (root.modal !== "") root.modal = ""
+      else if (root.settingsOpen) root.settingsOpen = false
+      else if (root.confirmCloseIndex >= 0) root.confirmCloseIndex = -1
+      else root.dismiss()
+    } else if (ctrl && shift && event.key === Qt.Key_T) root.reopenTab()
+    else if (ctrl && event.key === Qt.Key_D) root.toggleKind()
+    else if (root.drawing && ctrl && (event.key === Qt.Key_Y || (shift && event.key === Qt.Key_Z))) root.redoDraw()
+    else if (root.drawing && ctrl && event.key === Qt.Key_Z) root.undoDraw()
+    else if (ctrl && event.key === Qt.Key_T) root.newTab()
+    else if (ctrl && event.key === Qt.Key_W) root.closeTab(root.current)
+    else if (ctrl && event.key === Qt.Key_S) root.save()
+    else if (ctrl && event.key === Qt.Key_B) root.toggleFont("bold")
+    else if (ctrl && event.key === Qt.Key_I) root.toggleFont("italic")
+    else if (ctrl && event.key === Qt.Key_O) root.showNotes()
+    else if (event.key === Qt.Key_F1) { root.settingsOpen = false; root.modal = root.modal === "guide" ? "" : "guide" }
+    else if (ctrl && event.key === Qt.Key_Comma) { root.modal = ""; root.settingsOpen = !root.settingsOpen }
+    else if (ctrl && (event.key === Qt.Key_Equal || event.key === Qt.Key_Plus)) root.setFontSize(root.settings.fontSize + 1)
+    else if (ctrl && event.key === Qt.Key_Minus) root.setFontSize(root.settings.fontSize - 1)
+    else if (ctrl && event.key === Qt.Key_0) root.setSetting("fontSize", root.defaults.fontSize)
+    else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_PageDown))
+      root.selectTab((root.current + 1) % root.tabs.length)
+    else if (ctrl && (event.key === Qt.Key_Backtab || event.key === Qt.Key_PageUp))
+      root.selectTab((root.current - 1 + root.tabs.length) % root.tabs.length)
+    else if (ctrl && event.key >= Qt.Key_1 && event.key <= Qt.Key_9)
+      root.selectTab(Math.min(event.key - Qt.Key_1, root.tabs.length - 1))
+    else return
+    event.accepted = true
   }
 
   // ---- Guide (F1) ---------------------------------------------------------
   readonly property var guideRows: [
     ["Super+Z", "guide.toggle"], ["Esc", "guide.hide"],
-    ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"],
+    ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"], ["Ctrl+D", "guide.draw"],
     ["Ctrl+Tab", "guide.next"], ["Ctrl+1–9", "guide.jump"], ["Ctrl+O", "guide.notes"],
     ["Ctrl+= / − / 0", "guide.zoom"], ["Ctrl+S", "guide.save"], ["Ctrl+,", "guide.settings"], ["F1", "guide.guide"],
     ["Ctrl+Z / Ctrl+Shift+Z", "guide.undo"], ["Ctrl+B / Ctrl+I", "guide.boldItalic"], ["guide.ctrlClickKey", "guide.ctrlClick"],
@@ -643,7 +834,7 @@ Item {
     id: placeProc
     onExited: if (root.opened) {
       root.mapped = true
-      Qt.callLater(function() { editor.forceActiveFocus() })
+      Qt.callLater(function() { root.focusMain() })
     }
   }
 
@@ -825,7 +1016,7 @@ Item {
               onClicked: function(mouse) {
                 if (mouse.button === Qt.MiddleButton || mouse.x > closeGlyph.x - 4) root.closeTab(tab.index)
                 else root.selectTab(tab.index)
-                editor.forceActiveFocus()
+                root.focusMain()
               }
             }
           }
@@ -833,13 +1024,14 @@ Item {
 
         IconButton {
           glyph: "+"
-          onClicked: { root.newTab(); editor.forceActiveFocus() }
+          onClicked: { root.newTab(); root.focusMain() }
         }
       }
 
       // ---- Editor ----
       Flickable {
         id: flick
+        visible: !root.drawing
         anchors { top: topBar.bottom; left: parent.left; right: parent.right; bottom: formatBar.visible ? formatBar.top : parent.bottom
                   leftMargin: root.pad; rightMargin: root.pad; topMargin: 14; bottomMargin: formatBar.visible ? 10 : root.pad }
         contentWidth: width
@@ -859,7 +1051,7 @@ Item {
           acceptedButtons: Qt.LeftButton | Qt.RightButton
           onPressed: function(m) {
             if (m.button === Qt.RightButton) { root.setSetting("toolbar", true); return }
-            editor.forceActiveFocus(); editor.cursorPosition = editor.length; m.accepted = false
+            root.focusMain(); editor.cursorPosition = editor.length; m.accepted = false
           }
         }
 
@@ -897,35 +1089,60 @@ Item {
           }
           HoverHandler { cursorShape: editor.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
 
-          Keys.onPressed: function(event) {
-            var ctrl = event.modifiers & Qt.ControlModifier
-            var shift = event.modifiers & Qt.ShiftModifier
-            if (event.key === Qt.Key_Escape) {
-              if (root.modal !== "") root.modal = ""
-              else if (root.settingsOpen) root.settingsOpen = false
-              else if (root.confirmCloseIndex >= 0) root.confirmCloseIndex = -1
-              else root.dismiss()
-            } else if (ctrl && shift && event.key === Qt.Key_T) root.reopenTab()
-            else if (ctrl && event.key === Qt.Key_T) root.newTab()
-            else if (ctrl && event.key === Qt.Key_W) root.closeTab(root.current)
-            else if (ctrl && event.key === Qt.Key_S) root.save()
-            else if (ctrl && event.key === Qt.Key_B) root.toggleFont("bold")
-            else if (ctrl && event.key === Qt.Key_I) root.toggleFont("italic")
-            else if (ctrl && event.key === Qt.Key_O) root.showNotes()
-            else if (event.key === Qt.Key_F1) { root.settingsOpen = false; root.modal = root.modal === "guide" ? "" : "guide" }
-            else if (ctrl && event.key === Qt.Key_Comma) { root.modal = ""; root.settingsOpen = !root.settingsOpen }
-            else if (ctrl && (event.key === Qt.Key_Equal || event.key === Qt.Key_Plus)) root.setFontSize(root.settings.fontSize + 1)
-            else if (ctrl && event.key === Qt.Key_Minus) root.setFontSize(root.settings.fontSize - 1)
-            else if (ctrl && event.key === Qt.Key_0) root.setSetting("fontSize", root.defaults.fontSize)
-            else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_PageDown))
-              root.selectTab((root.current + 1) % root.tabs.length)
-            else if (ctrl && (event.key === Qt.Key_Backtab || event.key === Qt.Key_PageUp))
-              root.selectTab((root.current - 1 + root.tabs.length) % root.tabs.length)
-            else if (ctrl && event.key >= Qt.Key_1 && event.key <= Qt.Key_9)
-              root.selectTab(Math.min(event.key - Qt.Key_1, root.tabs.length - 1))
-            else return
-            event.accepted = true
+          Keys.onPressed: function(event) { root.handleKey(event) }
+        }
+      }
+
+      // ---- Drawing pad: fills the tab below the tabs ----
+      Item {
+        id: pad
+        visible: root.drawing
+        anchors { top: topBar.bottom; left: parent.left; right: parent.right; bottom: formatBar.visible ? formatBar.top : parent.bottom
+                  topMargin: 6; bottomMargin: formatBar.visible ? 6 : 0 }
+        clip: true
+        Keys.onPressed: function(event) { root.handleKey(event) }
+
+        Canvas {
+          id: inkCanvas
+          anchors.fill: parent
+          property color ink: Color.foreground
+          property color accent: Color.accent
+          property var list: root.strokes
+          onInkChanged: requestPaint()
+          onAccentChanged: requestPaint()
+          onListChanged: requestPaint()
+          onVisibleChanged: requestPaint()
+          onPaint: {
+            var ctx = getContext("2d")
+            ctx.reset()
+            ctx.lineCap = "round"; ctx.lineJoin = "round"
+            for (var i = 0; i < list.length; i++) root.paintStroke(ctx, list[i])
           }
+          // The finished stroke is now on this canvas; drop the live copy.
+          onPainted: if (root.liveStroke && !padMouse.pressed) { root.liveStroke = null; live.requestPaint() }
+        }
+        Canvas {
+          id: live
+          anchors.fill: parent
+          onPaint: {
+            var ctx = getContext("2d")
+            ctx.reset()
+            ctx.lineCap = "round"; ctx.lineJoin = "round"
+            if (root.liveStroke) root.paintStroke(ctx, root.liveStroke)
+          }
+        }
+        MouseArea {
+          id: padMouse
+          anchors.fill: parent
+          acceptedButtons: Qt.LeftButton | Qt.RightButton
+          cursorShape: Qt.CrossCursor
+          onPressed: function(m) {
+            pad.forceActiveFocus()
+            if (m.button === Qt.RightButton) root.setSetting("toolbar", true)
+            else root.penDown(m.x, m.y)
+          }
+          onPositionChanged: function(m) { if (pressedButtons & Qt.LeftButton) root.penMove(m.x, m.y) }
+          onReleased: function(m) { if (m.button === Qt.LeftButton) root.penUp() }
         }
       }
 
@@ -949,8 +1166,8 @@ Item {
         // go first, then buttons shrink. Widths come from fixed sizes, not the
         // laid-out row, so nothing depends on itself.
         readonly property real avail: card.width - 2 * root.pad - 12
-        readonly property bool showClipboard: avail >= 438   // 12 buttons, 4 dividers, size label
-        readonly property bool compact: !showClipboard && avail < 339
+        readonly property bool showClipboard: !root.drawing && avail >= 438   // 12 buttons, 4 dividers, size label
+        readonly property bool compact: !root.drawing && !showClipboard && avail < 339
         anchors { bottom: parent.bottom; bottomMargin: 12; horizontalCenter: parent.horizontalCenter }
         width: formatRow.width + 12
         height: formatRow.height + 8
@@ -964,22 +1181,35 @@ Item {
           anchors.centerIn: parent
           spacing: 2
 
-            FmtButton { glyph: "󰕌"; enabled: editor.canUndo; onClicked: { editor.undo(); root.markEdited() } }
-            FmtButton { glyph: "󰑎"; enabled: editor.canRedo; onClicked: { editor.redo(); root.markEdited() } }
+            FmtButton { glyph: "󰕌"; enabled: root.drawing ? root.undoStack.length > 0 : editor.canUndo; onClicked: if (root.drawing) root.undoDraw(); else { editor.undo(); root.markEdited() } }
+            FmtButton { glyph: "󰑎"; enabled: root.drawing ? root.redoStack.length > 0 : editor.canRedo; onClicked: if (root.drawing) root.redoDraw(); else { editor.redo(); root.markEdited() } }
             FmtSeparator {}
-            FmtButton { glyph: "B"; bold: true; active: editor.cursorSelection.font.bold; onClicked: root.toggleFont("bold") }
-            FmtButton { glyph: "I"; italic: true; active: editor.cursorSelection.font.italic; onClicked: root.toggleFont("italic") }
-            FmtButton { glyph: "S"; strike: true; active: editor.cursorSelection.font.strikeout; onClicked: root.toggleFont("strikeout") }
-            FmtButton { glyph: "󰇾"; onClicked: root.clearFormatting() }
+            // Drawing tabs: pen, eraser, colour (ink or accent), pen size, clear.
+            FmtButton { visible: root.drawing; glyph: "󰏫"; active: root.drawTool === "pen"; onClicked: root.drawTool = "pen" }
+            FmtButton { visible: root.drawing; glyph: "󰇾"; active: root.drawTool === "eraser"; onClicked: root.drawTool = "eraser" }
+            FmtSeparator { visible: root.drawing }
+            FmtButton { visible: root.drawing; glyph: "●"; active: root.drawColor === "accent"; onClicked: { root.drawColor = root.drawColor === "ink" ? "accent" : "ink"; root.drawTool = "pen" } }
+            FmtButton {
+              visible: root.drawing
+              onClicked: { root.drawWidth = root.drawWidth === 3 ? 6 : root.drawWidth === 6 ? 12 : 3; root.drawTool = "pen" }
+              Rectangle { anchors.centerIn: parent; width: root.drawWidth + 2; height: width; radius: width / 2; color: Color.foreground }
+            }
+            FmtSeparator { visible: root.drawing }
+            FmtButton { visible: root.drawing; glyph: "󰧧"; enabled: root.strokes.length > 0; onClicked: root.clearDrawing() }
+            FmtButton { visible: !root.drawing; glyph: "B"; bold: true; active: editor.cursorSelection.font.bold; onClicked: root.toggleFont("bold") }
+            FmtButton { visible: !root.drawing; glyph: "I"; italic: true; active: editor.cursorSelection.font.italic; onClicked: root.toggleFont("italic") }
+            FmtButton { visible: !root.drawing; glyph: "S"; strike: true; active: editor.cursorSelection.font.strikeout; onClicked: root.toggleFont("strikeout") }
+            FmtButton { visible: !root.drawing; glyph: "󰇾"; onClicked: root.clearFormatting() }
             FmtSeparator { visible: formatBar.showClipboard }
             FmtButton { glyph: ""; visible: formatBar.showClipboard; enabled: editor.selectedText !== ""; onClicked: { editor.cut(); root.markEdited() } }
             FmtButton { glyph: ""; visible: formatBar.showClipboard; enabled: editor.selectedText !== ""; onClicked: editor.copy() }
             FmtButton { glyph: ""; visible: formatBar.showClipboard; enabled: editor.canPaste; onClicked: { editor.paste(); root.markEdited() } }
-            FmtSeparator {}
-            FmtButton { glyph: ""; onClicked: root.pickImage() }
-            FmtSeparator {}
-            FmtButton { glyph: "−"; onClicked: root.setFontSize(root.settings.fontSize - 1) }
+            FmtSeparator { visible: !root.drawing }
+            FmtButton { visible: !root.drawing; glyph: ""; onClicked: root.pickImage() }
+            FmtSeparator { visible: !root.drawing }
+            FmtButton { visible: !root.drawing; glyph: "−"; onClicked: root.setFontSize(root.settings.fontSize - 1) }
             Text {
+              visible: !root.drawing
               width: formatBar.compact ? 26 : 34
               height: formatBar.compact ? 24 : 28
               horizontalAlignment: Text.AlignHCenter
@@ -990,7 +1220,7 @@ Item {
               font.family: root.fontFamily
               font.pixelSize: 12
             }
-            FmtButton { glyph: "+"; onClicked: root.setFontSize(root.settings.fontSize + 1) }
+            FmtButton { visible: !root.drawing; glyph: "+"; onClicked: root.setFontSize(root.settings.fontSize + 1) }
         }
       }
 
@@ -1002,7 +1232,7 @@ Item {
         Rectangle {
           anchors.fill: parent
           color: Qt.rgba(Color.background.r, Color.background.g, Color.background.b, 0.45)
-          MouseArea { anchors.fill: parent; onClicked: { root.modal = ""; editor.forceActiveFocus() } }
+          MouseArea { anchors.fill: parent; onClicked: { root.modal = ""; root.focusMain() } }
         }
 
         Rectangle {
@@ -1167,6 +1397,7 @@ Item {
 
           Rectangle { width: parent.width; height: 1; color: root.tint(0.08) }
 
+          LinkRow { label: root.drawing ? strings.t("toNote") : strings.t("toDrawing"); onClicked: { root.settingsOpen = false; root.toggleKind() } }
           LinkRow { label: strings.t("notes"); onClicked: root.showNotes() }
           LinkRow { label: strings.t("openFolder"); onClicked: Quickshell.execDetached(["xdg-open", root.notesDir]) }
           LinkRow {
@@ -1262,7 +1493,7 @@ Item {
       id: tbMouse
       anchors.fill: parent
       hoverEnabled: true
-      onClicked: { if (tb.enabled) tb.clicked(); editor.forceActiveFocus() }
+      onClicked: { if (tb.enabled) tb.clicked(); root.focusMain() }
     }
   }
 
