@@ -779,9 +779,22 @@ Item {
     }
   }
 
+  // Ctrl+V: an image on the clipboard (a screenshot, say) is saved into
+  // images/ like a picked one; anything else pastes as usual. Exit 3 = no image.
+  function pasteClipboard() {
+    if (copyImage.running) return
+    insertPos = editor.cursorPosition
+    pendingImage = "images/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss-zzz") + ".png"
+    copyImage.command = ["sh", "-c", 't=$(wl-paste --list-types 2>/dev/null | grep -m1 "^image/") || exit 3\n'
+      + 'mkdir -p "$(dirname "$1")" && wl-paste --no-newline --type "$t" | magick - -resize "720x>" "png:$1"',
+      "sh", textDir + "/" + pendingImage]
+    copyImage.running = true
+  }
+
   Process {
     id: copyImage
     onExited: function(code) {
+      if (code === 3) { editor.paste(); root.markEdited(); return }
       if (code !== 0) { root.saveError = strings.t("imageError"); return }
       // Paragraph separators put the image on a line of its own.
       editor.insert(Math.min(root.insertPos, editor.length),
@@ -802,6 +815,7 @@ Item {
       else root.dismiss()
     } else if (ctrl && shift && event.key === Qt.Key_T) root.reopenTab()
     else if (ctrl && event.key === Qt.Key_D) root.toggleKind()
+    else if (ctrl && !shift && event.key === Qt.Key_V && !root.drawing) root.pasteClipboard()
     else if (root.drawing && ctrl && (event.key === Qt.Key_Y || (shift && event.key === Qt.Key_Z))) root.redoDraw()
     else if (root.drawing && ctrl && event.key === Qt.Key_Z) root.undoDraw()
     else if (ctrl && event.key === Qt.Key_T) root.newTab()
@@ -1301,7 +1315,7 @@ Item {
             FmtSeparator { visible: formatBar.showClipboard }
             FmtButton { glyph: ""; visible: formatBar.showClipboard; enabled: editor.selectedText !== ""; onClicked: { editor.cut(); root.markEdited() } }
             FmtButton { glyph: ""; visible: formatBar.showClipboard; enabled: editor.selectedText !== ""; onClicked: editor.copy() }
-            FmtButton { glyph: ""; visible: formatBar.showClipboard; enabled: editor.canPaste; onClicked: { editor.paste(); root.markEdited() } }
+            FmtButton { glyph: ""; visible: formatBar.showClipboard; onClicked: root.pasteClipboard() }
             FmtSeparator { visible: !root.drawing }
             FmtButton { visible: !root.drawing; glyph: ""; onClicked: root.pickImage() }
             FmtSeparator { visible: !root.drawing }

@@ -5,6 +5,8 @@ A minimal, glassy scratch pad for [Omarchy](https://omarchy.org). Press
 a dot grid behind your text. It follows your Omarchy theme, floats above your
 other windows on every workspace, and leaves the apps behind it clickable.
 
+- **Paste screenshots.** Ctrl+V with an image on the clipboard saves it to
+  `Notes/images` and puts it in the note; text pastes as usual.
 - **Formatting without clutter.** Middle-click the notch for a format bar:
   undo, redo, bold, italic, strikethrough, clear, cut, copy, paste, insert
   image and text size, docked at the bottom. It stays until you middle-click
@@ -101,7 +103,7 @@ omarchy-shell shell summon carl.notes '{"modal":"format"}'   # show the format b
 ~/Documents/Notes/Scratchpad/
 ├── Notes/
 │   ├── <first line>.md  one file per note tab
-│   └── images/          pictures added with "Insert image" (wide ones scaled to 720px)
+│   └── images/          pasted or inserted pictures (wide ones scaled to 720px)
 ├── Canvases/
 │   └── Canvas.svg       one file per canvas tab ("Canvas 2.svg", …)
 ├── .scratchpad.json     tab order, window position and size, settings
