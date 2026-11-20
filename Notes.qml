@@ -190,7 +190,71 @@ Item {
     conv.textFormat = TextEdit.RichText
     var html = cleanHtml(conv.text)
     conv.text = ""
-    return html
+    // A width saved in the alt text, ![image|300](…), becomes the image's width again.
+    return html.replace(/<img [^>]*>/g, function(tag) {
+      var m = tag.match(/alt="[^"]*\|(\d+)"/)
+      return m && !/ width=/.test(tag) ? tag.replace("<img ", '<img width="' + m[1] + '" ') : tag
+    })
+  }
+
+  // ---- Image size (Ctrl+= / − / 0, or the bar's − / + with the cursor beside an image) ----
+  Image { id: imageProbe; visible: false; asynchronous: false; cache: false }
+
+  function naturalWidth(src) {
+    imageProbe.source = editor.baseUrl + src
+    var w = imageProbe.sourceSize.width
+    imageProbe.source = ""
+    return w > 0 ? w : 600
+  }
+
+  function imageTag(src, width) {
+    return '<img src="' + escapeHtml(src) + '" alt="image|' + width + '" width="' + width + '" />'
+  }
+
+  // The image right after the cursor, or right before it; -1 if neither.
+  function imageAtCursor() {
+    var pos = editor.cursorPosition
+    if (editor.getText(pos, pos + 1) === "\ufffc") return pos
+    if (pos > 0 && editor.getText(pos - 1, pos) === "\ufffc") return pos - 1
+    return -1
+  }
+
+  // natural = false keeps it free of the image probe, for use in bindings (width 0 = not set).
+  function imageInfo(i, natural) {
+    var tag = (editor.getFormattedText(i, i + 1).match(/<img [^>]*>/) || [""])[0]
+    var src = (tag.match(/src="([^"]*)"/) || [])[1]
+    if (!src) return null
+    var w = (tag.match(/width="(\d+)/) || [])[1]
+    return { src: src.replace(/&amp;/g, "&"), width: w ? Number(w) : natural === false ? 0 : naturalWidth(src) }
+  }
+
+  // The width shown on the bar while the cursor is beside an image: -1 none, 0 its own size.
+  readonly property int cursorImageWidth: {
+    revision; editor.cursorPosition
+    var i = drawing ? -1 : imageAtCursor()
+    var info = i >= 0 ? imageInfo(i, false) : null
+    return info ? info.width : -1
+  }
+
+  // dir: +1 bigger, -1 smaller, 0 back to the starting size (its own, at most 600px). Returns false when there's no image.
+  function resizeImage(dir) {
+    var i = imageAtCursor()
+    var info = i >= 0 ? imageInfo(i) : null
+    if (!info) return false
+    var w = dir === 0 ? Math.min(600, naturalWidth(info.src)) : Math.round(info.width * (dir > 0 ? 1.2 : 1 / 1.2))
+    w = Math.max(40, Math.min(2400, w))
+    var after = editor.cursorPosition > i
+    editor.remove(i, i + 1)
+    editor.insert(i, imageTag(info.src, w))
+    editor.cursorPosition = after ? i + 1 : i
+    markEdited()
+    return true
+  }
+
+  function sizeStep(dir) {
+    if (resizeImage(dir)) return
+    if (dir === 0) setSetting("fontSize", defaults.fontSize)
+    else setFontSize(settings.fontSize + dir)
   }
 
   function serialize() {
@@ -773,7 +837,7 @@ Item {
     onAccepted: {
       var src = decodeURIComponent(String(selectedFile).replace(/^file:\/\//, ""))
       root.pendingImage = "images/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss-zzz") + ".png"
-      copyImage.command = ["sh", "-c", 'mkdir -p "$(dirname "$2")" && magick "$1" -resize "720x>" "$2"',
+      copyImage.command = ["sh", "-c", 'mkdir -p "$(dirname "$2")" && magick "$1" -resize "1920x>" "$2"',
                            "sh", src, root.textDir + "/" + root.pendingImage]
       copyImage.running = true
     }
@@ -786,7 +850,7 @@ Item {
     insertPos = editor.cursorPosition
     pendingImage = "images/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss-zzz") + ".png"
     copyImage.command = ["sh", "-c", 't=$(wl-paste --list-types 2>/dev/null | grep -m1 "^image/") || exit 3\n'
-      + 'mkdir -p "$(dirname "$1")" && wl-paste --no-newline --type "$t" | magick - -resize "720x>" "png:$1"',
+      + 'mkdir -p "$(dirname "$1")" && wl-paste --no-newline --type "$t" | magick - -resize "1920x>" "png:$1"',
       "sh", textDir + "/" + pendingImage]
     copyImage.running = true
   }
@@ -797,8 +861,9 @@ Item {
       if (code === 3) { editor.paste(); root.markEdited(); return }
       if (code !== 0) { root.saveError = strings.t("imageError"); return }
       // Paragraph separators put the image on a line of its own.
+      var src = encodeURI(root.pendingImage)
       editor.insert(Math.min(root.insertPos, editor.length),
-                    " <img src=\"" + root.escapeHtml(encodeURI(root.pendingImage)) + "\" alt=\"image\"> ")
+                    " " + root.imageTag(src, Math.min(600, root.naturalWidth(src))) + " ")
       root.markEdited()
       root.focusMain()
     }
@@ -826,9 +891,9 @@ Item {
     else if (ctrl && event.key === Qt.Key_O) root.showNotes()
     else if (event.key === Qt.Key_F1) { root.settingsOpen = false; root.modal = root.modal === "guide" ? "" : "guide" }
     else if (ctrl && event.key === Qt.Key_Comma) { root.modal = ""; root.settingsOpen = !root.settingsOpen }
-    else if (ctrl && (event.key === Qt.Key_Equal || event.key === Qt.Key_Plus)) { if (root.drawing) root.zoomStep(1); else root.setFontSize(root.settings.fontSize + 1) }
-    else if (ctrl && event.key === Qt.Key_Minus) { if (root.drawing) root.zoomStep(-1); else root.setFontSize(root.settings.fontSize - 1) }
-    else if (ctrl && event.key === Qt.Key_0) { if (root.drawing) root.resetView(); else root.setSetting("fontSize", root.defaults.fontSize) }
+    else if (ctrl && (event.key === Qt.Key_Equal || event.key === Qt.Key_Plus)) { if (root.drawing) root.zoomStep(1); else root.sizeStep(1) }
+    else if (ctrl && event.key === Qt.Key_Minus) { if (root.drawing) root.zoomStep(-1); else root.sizeStep(-1) }
+    else if (ctrl && event.key === Qt.Key_0) { if (root.drawing) root.resetView(); else root.sizeStep(0) }
     else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_PageDown))
       root.selectTab((root.current + 1) % root.tabs.length)
     else if (ctrl && (event.key === Qt.Key_Backtab || event.key === Qt.Key_PageUp))
@@ -1319,20 +1384,20 @@ Item {
             FmtSeparator { visible: !root.drawing }
             FmtButton { visible: !root.drawing; glyph: ""; onClicked: root.pickImage() }
             FmtSeparator { visible: !root.drawing }
-            FmtButton { visible: !root.drawing; glyph: "−"; onClicked: root.setFontSize(root.settings.fontSize - 1) }
+            FmtButton { visible: !root.drawing; glyph: "−"; onClicked: root.sizeStep(-1) }
             Text {
               visible: !root.drawing
-              width: formatBar.compact ? 26 : 34
+              width: root.cursorImageWidth >= 0 ? 44 : formatBar.compact ? 26 : 34
               height: formatBar.compact ? 24 : 28
               horizontalAlignment: Text.AlignHCenter
               verticalAlignment: Text.AlignVCenter
               textFormat: Text.PlainText
-              text: root.settings.fontSize
+              text: root.cursorImageWidth > 0 ? root.cursorImageWidth + "px" : root.cursorImageWidth === 0 ? "auto" : root.settings.fontSize
               color: Color.accent
               font.family: root.fontFamily
               font.pixelSize: 12
             }
-            FmtButton { visible: !root.drawing; glyph: "+"; onClicked: root.setFontSize(root.settings.fontSize + 1) }
+            FmtButton { visible: !root.drawing; glyph: "+"; onClicked: root.sizeStep(1) }
         }
       }
 

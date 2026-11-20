@@ -22,7 +22,7 @@
   "guide.next": "Next tab (Shift for previous)",
   "guide.jump": "Jump to a tab",
   "guide.notes": "All notes, including closed ones",
-  "guide.zoom": "Text size bigger / smaller / reset (zoom on a canvas)",
+  "guide.zoom": "Text size bigger / smaller / reset; resizes an image when the cursor is beside it (zoom on a canvas)",
   "guide.save": "Save now (it also autosaves)",
   "guide.settings": "Settings",
   "guide.guide": "This guide",
