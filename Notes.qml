@@ -175,7 +175,7 @@ Item {
   // ---- Markdown ------------------------------------------------------------
   // The editor writes Markdown one block at a time: Qt's own writer drops empty
   // paragraphs, so a blank line is saved as "&nbsp;" and survives a reload.
-  TextEdit { id: conv; visible: false; textFormat: TextEdit.RichText; font.family: "sans-serif" }
+  TextEdit { id: conv; visible: false; textFormat: TextEdit.RichText; font.family: "sans-serif"; baseUrl: "file://" + root.textDir + "/" }
 
   // Fonts come from the editor, never from the document: a font name left in
   // the HTML would show the wrong font, or make the writer emit code spans.
