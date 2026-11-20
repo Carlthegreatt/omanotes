@@ -16,7 +16,9 @@ other windows on every workspace, and leaves the apps behind it clickable.
 - **Canvas tabs.** Ctrl+D turns an empty tab into a canvas for drawing (or back
   into a note). The format bar then holds pen, eraser, a colour palette (ink
   and accent follow the theme, plus six fixed colours), pen size, a hand tool, zoom and clear. Scroll or middle-drag to move
-  around, Ctrl+scroll or pinch to zoom. Each canvas is saved as an `.svg` you can open anywhere.
+  around, Ctrl+scroll or pinch to zoom. Ctrl+V (or the picture button) puts a picture on a canvas; with the
+  hand tool, drag it to move, drag its corner to resize, Delete to remove.
+  Each canvas is saved as an `.svg` you can open anywhere, pictures included.
 - **Omarchy, dark or light.** Follows your Omarchy theme by default; Settings
   can switch it to a fixed dark or light look.
 - **Saved as you type.** Each note is a Markdown file in
@@ -108,6 +110,7 @@ omarchy-shell shell summon carl.notes '{"modal":"format"}'   # show the format b
 │   └── images/          pasted or inserted pictures (wider than 1920px scaled down)
 ├── Canvases/
 │   └── Canvas.svg       one file per canvas tab ("Canvas 2.svg", …)
+│   └── images/          pictures on canvases
 ├── .scratchpad.json     tab order, window position and size, settings
 └── .trash/              closed notes, as "<title> ~<date>.md"
 ```

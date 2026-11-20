@@ -468,6 +468,7 @@ Item {
       var v = tab.view || { s: 1, x: 0, y: 0 }
       setView(v.s, v.x, v.y)
       undoStack = []; redoStack = []
+      selectedImage = -1
       loadingText = true
       editor.text = ""
       loadingText = false
@@ -582,7 +583,8 @@ Item {
 
   // ---- Drawing -------------------------------------------------------------
   // A stroke is { c: "ink" | "accent" | "#rrggbb", w: width, pts: [x, y, …] }
-  // in pad pixels. Ink and accent follow the current theme; the other pen
+  // in pad pixels; a picture is { img: "images/…", x, y, w, h } in the same list,
+  // so strokes drawn after it go on top. Ink and accent follow the current theme; the other pen
   // colours are fixed, chosen to read on dark and light backgrounds.
   property var strokes: []
   property var undoStack: []
@@ -615,6 +617,8 @@ Item {
   function zoomStep(dir) { zoomAt(pad.width / 2, pad.height / 2, dir > 0 ? 1.25 : 0.8) }
   function resetView() { setView(1, 0, 0) }
   property var gestureStart: null
+  property int selectedImage: -1    // picture picked with the hand tool (Delete removes it)
+  property var grab: null           // { i, mode: "move" | "resize", sx, sy, item } while dragging one
 
   function strokeColor(s) { return s.c === "accent" ? Color.accent : s.c === "ink" ? root.fgColor : s.c }
 
@@ -629,14 +633,15 @@ Item {
   }
 
   function pushUndo(before) { undoStack = undoStack.concat([before]).slice(-100); redoStack = [] }
-  function undoDraw() { if (!undoStack.length) return; redoStack = redoStack.concat([strokes]); setStrokes(undoStack[undoStack.length - 1]); undoStack = undoStack.slice(0, -1) }
-  function redoDraw() { if (!redoStack.length) return; undoStack = undoStack.concat([strokes]); setStrokes(redoStack[redoStack.length - 1]); redoStack = redoStack.slice(0, -1) }
-  function clearDrawing() { if (!strokes.length) return; pushUndo(strokes); setStrokes([]) }
+  function undoDraw() { if (!undoStack.length) return; selectedImage = -1; redoStack = redoStack.concat([strokes]); setStrokes(undoStack[undoStack.length - 1]); undoStack = undoStack.slice(0, -1) }
+  function redoDraw() { if (!redoStack.length) return; selectedImage = -1; undoStack = undoStack.concat([strokes]); setStrokes(redoStack[redoStack.length - 1]); redoStack = redoStack.slice(0, -1) }
+  function clearDrawing() { if (!strokes.length) return; selectedImage = -1; pushUndo(strokes); setStrokes([]) }
 
   function penDown(x, y) {
     gestureStart = strokes
     liveStroke = null
     paletteOpen = false
+    selectedImage = -1
     if (drawTool === "eraser") { eraseAt(x, y); return }
     if (drawTool !== "pen") return
     x = Math.round(x * 10) / 10; y = Math.round(y * 10) / 10
@@ -664,6 +669,7 @@ Item {
   // The eraser removes whole strokes it touches.
   function eraseAt(x, y) {
     var next = strokes.filter(function(s) {
+      if (s.img) return true
       var r = s.w / 2 + 6 / viewScale
       for (var i = 0; i < s.pts.length; i += 2)
         if (Math.abs(s.pts[i] - x) < r && Math.abs(s.pts[i + 1] - y) < r) return false
@@ -672,7 +678,15 @@ Item {
     if (next.length !== strokes.length) setStrokes(next)
   }
 
+  function imageUrl(src) { return "file://" + drawDir + "/" + src }
+
   function paintStroke(ctx, s) {
+    if (s.img) {
+      // Canvas draws a picture only once it's loaded; onImageLoaded repaints.
+      if (inkCanvas.isImageLoaded(imageUrl(s.img))) ctx.drawImage(imageUrl(s.img), s.x, s.y, s.w, s.h)
+      else inkCanvas.loadImage(imageUrl(s.img))
+      return
+    }
     // Canvas skips zero-length lines, so a tap is drawn as a round dot.
     if (s.pts.length === 4 && s.pts[0] === s.pts[2] && s.pts[1] === s.pts[3]) {
       ctx.fillStyle = strokeColor(s)
@@ -694,6 +708,12 @@ Item {
     var x0 = Infinity, y0 = Infinity, w = 0, h = 0, body = ""
     for (var i = 0; i < list.length; i++) {
       var s = list[i], pairs = []
+      if (s.img) {
+        x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y)
+        w = Math.max(w, s.x + s.w); h = Math.max(h, s.y + s.h)
+        body += '<image href="' + escapeHtml(s.img) + '" x="' + s.x + '" y="' + s.y + '" width="' + s.w + '" height="' + s.h + '" preserveAspectRatio="none"/>\n'
+        continue
+      }
       for (var j = 0; j < s.pts.length; j += 2) {
         x0 = Math.min(x0, s.pts[j] - s.w); y0 = Math.min(y0, s.pts[j + 1] - s.w)
         w = Math.max(w, s.pts[j] + s.w); h = Math.max(h, s.pts[j + 1] + s.w)
@@ -710,19 +730,88 @@ Item {
 
   // Reads back what svgText wrote; anything else in the file is ignored.
   function parseSvg(text) {
-    var out = [], re = /<polyline class="(\w+)" stroke="([^"]*)" stroke-width="([\d.]+)" points="([^"]*)"/g, m
+    var out = [], re = /<(polyline|image) [^>]*>/g, m
+    var attr = function(tag, name) { var a = tag.match(new RegExp(" " + name + '="([^"]*)"')); return a ? a[1] : "" }
     while ((m = re.exec(String(text || "")))) {
-      var pts = m[4].trim().split(/[\s,]+/).map(Number).filter(isFinite)
+      var tag = m[0]
+      if (m[1] === "image") {
+        // Only a picture in this canvas folder's images/, never a path out of it.
+        var href = attr(tag, "href"), box = [attr(tag, "x"), attr(tag, "y"), attr(tag, "width"), attr(tag, "height")].map(Number)
+        if (/^images\/[^\/]+$/.test(href) && box.every(isFinite) && box[2] > 0 && box[3] > 0)
+          out.push({ img: href, x: box[0], y: box[1], w: box[2], h: box[3] })
+        continue
+      }
+      var pts = attr(tag, "points").trim().split(/[\s,]+/).filter(function(v) { return v !== "" }).map(Number).filter(isFinite)
       if (pts.length % 2) pts.pop()
       if (pts.length === 2) pts.push(pts[0], pts[1])
-      var c = m[1] === "accent" || m[1] === "ink" ? m[1] : /^#[0-9a-fA-F]{6}$/.test(m[2]) ? m[2].toLowerCase() : "ink"
-      if (pts.length) out.push({ c: c, w: Math.max(1, Math.min(40, Number(m[3]) || 3)), pts: pts })
+      var cls = attr(tag, "class"), stroke = attr(tag, "stroke")
+      var c = cls === "accent" || cls === "ink" ? cls : /^#[0-9a-fA-F]{6}$/.test(stroke) ? stroke.toLowerCase() : "ink"
+      if (pts.length) out.push({ c: c, w: Math.max(1, Math.min(40, Number(attr(tag, "stroke-width")) || 3)), pts: pts })
     }
     return out
   }
 
+  // ---- Pictures on a canvas: placed by paste or the image button; the hand
+  // tool moves one, drags its bottom-right corner to resize, Delete removes it.
+  function addCanvasImage(src) {
+    imageProbe.source = imageUrl(src)
+    var nw = imageProbe.sourceSize.width || 400, nh = imageProbe.sourceSize.height || 300
+    imageProbe.source = ""
+    var w = Math.round(Math.min(nw, 0.6 * pad.width / viewScale)), h = Math.round(w * nh / nw)
+    var x = Math.round((pad.width / 2 - panX) / viewScale - w / 2), y = Math.round((pad.height / 2 - panY) / viewScale - h / 2)
+    pushUndo(strokes)
+    setStrokes(strokes.concat([{ img: src, x: x, y: y, w: w, h: h }]))
+    selectedImage = strokes.length - 1
+    drawTool = "hand"
+  }
+
+  // World point (x, y): grab the top picture there. False if there is none.
+  function handDown(x, y) {
+    var handle = 12 / viewScale
+    grab = null
+    selectedImage = -1
+    for (var i = strokes.length - 1; i >= 0; i--) {
+      var s = strokes[i]
+      if (!s.img) continue
+      var corner = Math.abs(x - (s.x + s.w)) < handle && Math.abs(y - (s.y + s.h)) < handle
+      if (corner || (x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h)) {
+        selectedImage = i
+        gestureStart = strokes
+        grab = { i: i, mode: corner ? "resize" : "move", sx: x, sy: y, item: s }
+        return true
+      }
+    }
+    return false
+  }
+
+  function handMove(x, y) {
+    if (!grab) return
+    var o = grab.item, n = { img: o.img, x: o.x, y: o.y, w: o.w, h: o.h }
+    if (grab.mode === "move") { n.x = Math.round(o.x + x - grab.sx); n.y = Math.round(o.y + y - grab.sy) }
+    else { n.w = Math.max(20, Math.round(o.w + x - grab.sx)); n.h = Math.round(n.w * o.h / o.w) }
+    var next = strokes.slice()
+    next[grab.i] = n
+    setStrokes(next)
+  }
+
+  function handUp() {
+    if (grab && strokes !== gestureStart) pushUndo(gestureStart)
+    grab = null
+    gestureStart = null
+  }
+
+  function deleteSelectedImage() {
+    var s = strokes[selectedImage]
+    if (!s || !s.img) return
+    var next = strokes.slice()
+    next.splice(selectedImage, 1)
+    pushUndo(strokes)
+    setStrokes(next)
+    selectedImage = -1
+  }
+
   Component.onCompleted: {
-    var sample = [{ c: "ink", w: 3, pts: [1, 2, 3.5, 4] }, { c: "accent", w: 8, pts: [5, 5, 5, 5] }, { c: "#61afef", w: 6, pts: [0, 0, 9, 9] }]
+    var sample = [{ c: "ink", w: 3, pts: [1, 2, 3.5, 4] }, { c: "accent", w: 8, pts: [5, 5, 5, 5] }, { c: "#61afef", w: 6, pts: [0, 0, 9, 9] }, { img: "images/a.png", x: -5, y: 2, w: 40, h: 30 }]
     console.assert(JSON.stringify(parseSvg(svgText(sample))) === JSON.stringify(sample), "carl.notes: drawing save/load round trip failed")
   }
 
@@ -822,8 +911,10 @@ Item {
   // down to fit), so the note keeps working if the original moves.
   property int insertPos: 0
   property string pendingImage: ""
+  property bool pasteToCanvas: false  // the image being saved goes on the canvas, not into the note
 
   function pickImage() {
+    pasteToCanvas = drawing
     insertPos = editor.cursorPosition
     imagePicker.open()
   }
@@ -838,7 +929,7 @@ Item {
       var src = decodeURIComponent(String(selectedFile).replace(/^file:\/\//, ""))
       root.pendingImage = "images/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss-zzz") + ".png"
       copyImage.command = ["sh", "-c", 'mkdir -p "$(dirname "$2")" && magick "$1" -resize "1920x>" "$2"',
-                           "sh", src, root.textDir + "/" + root.pendingImage]
+                           "sh", src, (root.pasteToCanvas ? root.drawDir : root.textDir) + "/" + root.pendingImage]
       copyImage.running = true
     }
   }
@@ -847,19 +938,22 @@ Item {
   // images/ like a picked one; anything else pastes as usual. Exit 3 = no image.
   function pasteClipboard() {
     if (copyImage.running) return
+    pasteToCanvas = drawing
     insertPos = editor.cursorPosition
     pendingImage = "images/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss-zzz") + ".png"
     copyImage.command = ["sh", "-c", 't=$(wl-paste --list-types 2>/dev/null | grep -m1 "^image/") || exit 3\n'
       + 'mkdir -p "$(dirname "$1")" && wl-paste --no-newline --type "$t" | magick - -resize "1920x>" "png:$1"',
-      "sh", textDir + "/" + pendingImage]
+      "sh", (pasteToCanvas ? drawDir : textDir) + "/" + pendingImage]
     copyImage.running = true
   }
 
   Process {
     id: copyImage
     onExited: function(code) {
-      if (code === 3) { editor.paste(); root.markEdited(); return }
+      if (code === 3) { if (!root.pasteToCanvas) { editor.paste(); root.markEdited() } return }
       if (code !== 0) { root.saveError = strings.t("imageError"); return }
+      // Placed only if that canvas is still the open tab; the file stays in images/ either way.
+      if (root.pasteToCanvas) { if (root.drawing) root.addCanvasImage(root.pendingImage); return }
       // Paragraph separators put the image on a line of its own.
       var src = encodeURI(root.pendingImage)
       editor.insert(Math.min(root.insertPos, editor.length),
@@ -880,7 +974,8 @@ Item {
       else root.dismiss()
     } else if (ctrl && shift && event.key === Qt.Key_T) root.reopenTab()
     else if (ctrl && event.key === Qt.Key_D) root.toggleKind()
-    else if (ctrl && !shift && event.key === Qt.Key_V && !root.drawing) root.pasteClipboard()
+    else if (ctrl && !shift && event.key === Qt.Key_V) root.pasteClipboard()
+    else if (root.drawing && root.selectedImage >= 0 && (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)) root.deleteSelectedImage()
     else if (root.drawing && ctrl && (event.key === Qt.Key_Y || (shift && event.key === Qt.Key_Z))) root.redoDraw()
     else if (root.drawing && ctrl && event.key === Qt.Key_Z) root.undoDraw()
     else if (ctrl && event.key === Qt.Key_T) root.newTab()
@@ -1238,7 +1333,7 @@ Item {
           property color ink: root.fgColor  // repaint when the theme or mode changes
           property color accent: Color.accent
           property var list: root.strokes
-          property var view: [root.viewScale, root.panX, root.panY]
+          property var view: [root.viewScale, root.panX, root.panY, root.selectedImage]
           onViewChanged: { requestPaint(); live.requestPaint() }
           onInkChanged: requestPaint()
           onAccentChanged: requestPaint()
@@ -1250,7 +1345,17 @@ Item {
             ctx.lineCap = "round"; ctx.lineJoin = "round"
             ctx.translate(root.panX, root.panY); ctx.scale(root.viewScale, root.viewScale)
             for (var i = 0; i < list.length; i++) root.paintStroke(ctx, list[i])
+            var sel = list[root.selectedImage]
+            if (sel && sel.img) {
+              var px = 1 / root.viewScale
+              ctx.strokeStyle = Color.accent
+              ctx.lineWidth = 1.5 * px
+              ctx.strokeRect(sel.x, sel.y, sel.w, sel.h)
+              ctx.fillStyle = Color.accent
+              ctx.fillRect(sel.x + sel.w - 5 * px, sel.y + sel.h - 5 * px, 10 * px, 10 * px) // resize handle
+            }
           }
+          onImageLoaded: requestPaint()
           // The finished stroke is now on this canvas; drop the live copy.
           onPainted: if (root.liveStroke && !padMouse.pressed) { root.liveStroke = null; live.requestPaint() }
         }
@@ -1276,15 +1381,18 @@ Item {
           onPressed: function(m) {
             pad.forceActiveFocus()
             if (m.button === Qt.RightButton) root.setSetting("toolbar", true)
-            else if (m.button === Qt.MiddleButton || root.drawTool === "hand") { panning = true; lastX = m.x; lastY = m.y }
+            else if (m.button === Qt.MiddleButton || (root.drawTool === "hand" && !root.handDown((m.x - root.panX) / root.viewScale, (m.y - root.panY) / root.viewScale))) { panning = true; lastX = m.x; lastY = m.y }
+            else if (root.drawTool === "hand") {}
             else root.penDown((m.x - root.panX) / root.viewScale, (m.y - root.panY) / root.viewScale)
           }
           onPositionChanged: function(m) {
             if (panning) { root.panBy(m.x - lastX, m.y - lastY); lastX = m.x; lastY = m.y }
+            else if (root.grab) root.handMove((m.x - root.panX) / root.viewScale, (m.y - root.panY) / root.viewScale)
             else if (pressedButtons & Qt.LeftButton) root.penMove((m.x - root.panX) / root.viewScale, (m.y - root.panY) / root.viewScale)
           }
           onReleased: function(m) {
             if (panning) panning = false
+            else if (root.grab) root.handUp()
             else if (m.button === Qt.LeftButton) root.penUp()
           }
           onWheel: function(w) {
@@ -1322,7 +1430,7 @@ Item {
         // laid-out row, so nothing depends on itself.
         readonly property real avail: card.width - 2 * root.pad - 12
         readonly property bool showClipboard: !root.drawing && avail >= 438   // 12 buttons, 4 dividers, size label
-        readonly property bool compact: root.drawing ? avail < 420 : !showClipboard && avail < 339   // drawing: 12 buttons, zoom label, 4 dividers
+        readonly property bool compact: root.drawing ? avail < 452 : !showClipboard && avail < 339   // drawing: 13 buttons, zoom label, 5 dividers
         anchors { bottom: parent.bottom; bottomMargin: 12; horizontalCenter: parent.horizontalCenter }
         width: formatRow.width + 12
         height: formatRow.height + 8
@@ -1381,8 +1489,8 @@ Item {
             FmtButton { glyph: ""; visible: formatBar.showClipboard; enabled: editor.selectedText !== ""; onClicked: { editor.cut(); root.markEdited() } }
             FmtButton { glyph: ""; visible: formatBar.showClipboard; enabled: editor.selectedText !== ""; onClicked: editor.copy() }
             FmtButton { glyph: ""; visible: formatBar.showClipboard; onClicked: root.pasteClipboard() }
-            FmtSeparator { visible: !root.drawing }
-            FmtButton { visible: !root.drawing; glyph: ""; onClicked: root.pickImage() }
+            FmtSeparator {}
+            FmtButton { glyph: ""; onClicked: root.pickImage() }
             FmtSeparator { visible: !root.drawing }
             FmtButton { visible: !root.drawing; glyph: "−"; onClicked: root.sizeStep(-1) }
             Text {

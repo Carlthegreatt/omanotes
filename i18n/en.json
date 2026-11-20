@@ -38,7 +38,7 @@
   "guide.undo": "Undo / redo",
   "guide.boldItalic": "Bold / italic",
   "guide.rightKey": "Right-click notch",
-  "guide.right": "Show or hide the format bar (on a canvas: pen, eraser, colours, size, hand, zoom, clear)",
+  "guide.right": "Show or hide the format bar (on a canvas: pen, eraser, hand, colours, size, zoom, clear, picture)",
   "guide.ctrlClickKey": "Ctrl+click link",
   "guide.ctrlClick": "Open the link",
   "guide.notchMiddleKey": "Middle-click notch",
@@ -54,5 +54,5 @@
   "theme.dark": "Dark",
   "theme.light": "Light",
   "guide.panKey": "Scroll / middle-drag",
-  "guide.pan": "Move around a canvas; Ctrl+scroll or pinch zooms"
+  "guide.pan": "Move around a canvas; Ctrl+scroll or pinch zooms. Hand tool: drag a picture, or its corner to resize; Delete removes it"
 }
