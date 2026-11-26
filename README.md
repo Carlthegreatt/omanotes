@@ -121,15 +121,21 @@ delete that folder.
 
 Settings has two tabs. **General**: new note, new canvas, notes list, clean
 up, open the notes folder, reset the window, guide and welcome tour.
-**Preferences**: font size, background opacity, corner rounding, theme
-(Omarchy, dark or light), and switches for:
+**Preferences**: the shortcut, font size, background opacity, corner rounding,
+theme (Omarchy, dark or light), and switches for:
 
 - Dot grid
 - Narrow text column (at most 720px wide, centred)
-- Hide when clicking outside (the window hides once another window takes focus)
+- Hide when clicking outside (a click anywhere else hides it, like Omarchy's popups)
 - Start a new note on open (an empty tab already open is reused)
 - Ask before closing a tab (on by default)
 - Clean up old files weekly (the Clean up action, run automatically)
+
+**Changing the shortcut:** Settings › Preferences › Shortcut › Change, then
+press the new combination (with Super, Ctrl or Alt). It refuses one another
+binding already uses, backs up `~/.config/hypr/bindings.lua`, changes only the
+Omanotes line, reloads Hyprland, and puts the file back if Hyprland reports a
+new config error.
 
 You can also open a menu directly, for example to bind the notes list to a
 key:

@@ -83,5 +83,18 @@
   "pref.hideOnBlur": "Hide when clicking outside",
   "pref.newOnOpen": "Start a new note on open",
   "pref.confirmClose": "Ask before closing a tab",
-  "pref.autoClean": "Clean up old files weekly"
+  "pref.autoClean": "Clean up old files weekly",
+  "key.shortcut": "Shortcut",
+  "key.change": "Change",
+  "key.cancel": "Cancel",
+  "key.press": "Press keys…",
+  "key.none": "Not set",
+  "key.hint": "Press the new shortcut with Super, Ctrl or Alt. Esc cancels.",
+  "key.unsupported": "That key isn't offered. Use a letter, a digit, F1–F12, Space, Enter or a symbol key.",
+  "key.needMod": "Hold Super, Ctrl or Alt with it.",
+  "key.saving": "Saving…",
+  "key.saved": "Saved: %1 now shows or hides the notes.",
+  "key.taken": "%1 is already used by “%2”. Try another.",
+  "key.noFile": "~/.config/hypr/bindings.lua wasn't found.",
+  "key.failed": "Couldn't change it, so nothing was changed: %1"
 }

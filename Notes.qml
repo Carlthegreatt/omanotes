@@ -58,6 +58,7 @@ Item {
   property var writeQueue: ({})     // path -> { busy, next }: one operation per file at a time
   property string saveError: ""
   property bool settingsOpen: false
+  readonly property string pluginId: (manifest && manifest.id) || "io.github.carlthegreatt.omanotes"
   property string settingsTab: "general"  // "general" or "prefs"; kept while the shell runs
   property bool plusMenuOpen: false  // right-click on +
   property string modal: ""         // "", "notes", "guide" or "welcome"
@@ -102,7 +103,7 @@ Item {
     try {
       var m = JSON.parse(payloadJson || "{}").modal
       if (m === "notes") showNotes()
-      else if (m === "guide") { settingsOpen = false; modal = "guide" }
+      else if (m === "guide") { settingsOpen = false; readShortcut(); modal = "guide" }
       else if (m === "welcome") showTour()
       else if (m === "settings" || m === "preferences") { modal = ""; settingsTab = m === "preferences" ? "prefs" : "general"; settingsOpen = true }
       else if (m === "format") setSetting("toolbar", true)
@@ -149,7 +150,7 @@ Item {
   }
 
   function dismiss() {
-    if (shell && typeof shell.hide === "function") shell.hide((manifest && manifest.id) || "io.github.carlthegreatt.omanotes")
+    if (shell && typeof shell.hide === "function") shell.hide(pluginId)
     else close()
   }
 
@@ -798,7 +799,7 @@ Item {
   // on disk, so a picture just pasted into a note counts as used.
   property bool cleanupConfirm: false
   property string cleanupResult: ""
-  onSettingsOpenChanged: if (!settingsOpen) { cleanupConfirm = false; cleanupResult = "" }
+  onSettingsOpenChanged: if (settingsOpen) readShortcut(); else { cleanupConfirm = false; cleanupResult = ""; keyCapture = false; keyStatus = "" }
 
   property bool cleanupQuiet: false  // the weekly run doesn't report in Settings
   function maybeAutoClean() {
@@ -1003,6 +1004,7 @@ Item {
 
   // Shortcuts for both the editor and the drawing pad.
   function handleKey(event) {
+    if (root.keyCapture) { root.captureKey(event); event.accepted = true; return }
     var ctrl = event.modifiers & Qt.ControlModifier
     var shift = event.modifiers & Qt.ShiftModifier
     if (root.modal === "welcome" && (event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
@@ -1041,9 +1043,99 @@ Item {
     event.accepted = true
   }
 
+  // ---- Shortcut (Preferences) ---------------------------------------------------
+  // The key that toggles the notes lives in Hyprland's bindings.lua. Change
+  // captures the next key combination pressed here, checks it isn't taken, and
+  // rewrites only the Omanotes line (backed up first; restored if Hyprland
+  // reports a new config error).
+  readonly property string bindingsPath: home + "/.config/hypr/bindings.lua"
+  property string shortcut: ""       // as written in bindings.lua, e.g. "SUPER + Z"; "" when not found
+  property bool keyCapture: false
+  property string keyStatus: ""
+  readonly property string shortcutLabel: shortcut.split(" + ").map(function(t) { return t.length > 1 && t.charAt(0) !== "F" ? t.charAt(0) + t.slice(1).toLowerCase() : t }).join("+")
+
+  function readShortcut() {
+    var lines = readFile(bindingsPath).split("\n")
+    for (var i = 0; i < lines.length; i++) {
+      if (/^\s*--/.test(lines[i]) || lines[i].indexOf("toggle " + pluginId) < 0) continue
+      var m = lines[i].match(/o\.bind\("([^"]*)"/)
+      if (m) { shortcut = m[1]; return }
+    }
+    shortcut = ""
+  }
+
+  // Hyprland's name for a key, or "" for one this doesn't offer.
+  function keyName(k) {
+    if (k >= Qt.Key_A && k <= Qt.Key_Z) return String.fromCharCode(k)
+    if (k >= Qt.Key_0 && k <= Qt.Key_9) return String.fromCharCode(k)
+    if (k >= Qt.Key_F1 && k <= Qt.Key_F12) return "F" + (k - Qt.Key_F1 + 1)
+    var named = {}
+    named[Qt.Key_Space] = "SPACE"; named[Qt.Key_Return] = "RETURN"; named[Qt.Key_Enter] = "RETURN"; named[Qt.Key_Tab] = "TAB"
+    named[Qt.Key_Comma] = "COMMA"; named[Qt.Key_Period] = "PERIOD"; named[Qt.Key_Slash] = "SLASH"; named[Qt.Key_Minus] = "MINUS"
+    named[Qt.Key_Equal] = "EQUAL"; named[Qt.Key_Semicolon] = "SEMICOLON"; named[Qt.Key_Apostrophe] = "APOSTROPHE"
+    named[Qt.Key_BracketLeft] = "BRACKETLEFT"; named[Qt.Key_BracketRight] = "BRACKETRIGHT"; named[Qt.Key_Backslash] = "BACKSLASH"
+    named[Qt.Key_QuoteLeft] = "GRAVE"
+    return named[k] || ""
+  }
+
+  function captureKey(event) {
+    var k = event.key
+    if ([Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_AltGr, Qt.Key_Meta, Qt.Key_Super_L, Qt.Key_Super_R].indexOf(k) >= 0) return
+    if (k === Qt.Key_Escape) { keyCapture = false; keyStatus = ""; return }
+    var name = keyName(k)
+    if (!name) { keyStatus = strings.t("key.unsupported"); return }
+    var mods = [], mask = 0, m = event.modifiers
+    if (m & Qt.MetaModifier) { mods.push("SUPER"); mask |= 64 }
+    if (m & Qt.ControlModifier) { mods.push("CTRL"); mask |= 4 }
+    if (m & Qt.AltModifier) { mods.push("ALT"); mask |= 8 }
+    if (m & Qt.ShiftModifier) { mods.push("SHIFT"); mask |= 1 }
+    if (!(mask & (64 | 4 | 8))) { keyStatus = strings.t("key.needMod"); return }
+    keyCapture = false
+    setShortcut(mods.concat([name]).join(" + "), mask, name)
+  }
+
+  property string pendingShortcut: ""
+  function setShortcut(combo, mask, key) {
+    if (combo === shortcut) { keyStatus = ""; return }
+    pendingShortcut = combo
+    keyStatus = strings.t("key.saving")
+    shortcutProc.command = ["sh", "-c",
+      'f="$1"; id="$2"; combo="$3"; mask="$4"; key="$5"\n'
+      + '[ -f "$f" ] || exit 4\n'
+      // Taken by another binding? (ours is described as "Notes")
+      + 'other=$(hyprctl binds -j | jq -r --argjson m "$mask" --arg k "$key" \'.[] | select(.modmask == $m and (.key | ascii_downcase) == ($k | ascii_downcase)) | (if (.description // "") != "" then .description else .dispatcher end)\' | grep -vx Notes | head -1)\n'
+      + '[ -n "$other" ] && { echo "$other"; exit 3; }\n'
+      + 'before=$(hyprctl configerrors)\n'
+      + 'stamp=$(date +%s); cp -- "$f" "$f.bak.$stamp" || exit 5\n'
+      + 'if grep -qE "^[[:space:]]*o\\\\.bind\\\\(.*toggle $id" "$f"; then\n'
+      + '  sed -i -E "/^[[:space:]]*o\\.bind\\(.*toggle $id/ s/o\\.bind\\(\"[^\"]*\"/o.bind(\"$combo\"/" "$f"\n'
+      + 'else\n'
+      + '  printf \'\\n-- Omanotes\\no.bind("%s", "Notes", "omarchy-shell shell toggle %s \\047{}\\047")\\n\' "$combo" "$id" >> "$f"\n'
+      + 'fi\n'
+      + 'hyprctl reload >/dev/null; sleep 0.3\n'
+      + 'after=$(hyprctl configerrors)\n'
+      + 'if [ "$after" != "$before" ]; then cp -- "$f.bak.$stamp" "$f"; hyprctl reload >/dev/null; echo "$after" | head -1; exit 2; fi\n'
+      + 'echo "$f.bak.$stamp"',
+      "sh", bindingsPath, pluginId, combo, String(mask), key]
+    shortcutProc.running = true
+  }
+
+  Process {
+    id: shortcutProc
+    stdout: StdioCollector { id: shortcutOut }
+    onExited: function(code) {
+      var out = shortcutOut.text.trim()
+      var label = root.pendingShortcut.split(" + ").map(function(t) { return t.length > 1 && t.charAt(0) !== "F" ? t.charAt(0) + t.slice(1).toLowerCase() : t }).join("+")
+      if (code === 0) { root.readShortcut(); root.keyStatus = strings.t("key.saved").arg(label) }
+      else if (code === 3) root.keyStatus = strings.t("key.taken").arg(label).arg(out)
+      else if (code === 4) root.keyStatus = strings.t("key.noFile")
+      else root.keyStatus = strings.t("key.failed").arg(out)
+    }
+  }
+
   // ---- Guide (F1) ---------------------------------------------------------
   readonly property var guideRows: [
-    ["Super+Z", "guide.toggle"], ["Esc", "guide.hide"],
+    [root.shortcutLabel || "Super+Z", "guide.toggle"], ["Esc", "guide.hide"],
     ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"], ["Ctrl+D", "guide.draw"], ["guide.panKey", "guide.pan"],
     ["Ctrl+Tab", "guide.next"], ["Ctrl+1–9", "guide.jump"], ["Ctrl+O", "guide.notes"],
     ["Ctrl+= / − / 0", "guide.zoom"], ["Ctrl+S", "guide.save"], ["Ctrl+,", "guide.settings"], ["F1", "guide.guide"],
@@ -1864,6 +1956,46 @@ Item {
             spacing: 6
 
             // Preferences
+            Item {
+              visible: root.settingsTab === "prefs"
+              width: parent.width
+              height: 26
+              Text {
+                anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                textFormat: Text.PlainText
+                text: strings.t("key.shortcut")
+                color: root.fgColor
+                font.family: root.fontFamily
+                font.pixelSize: 12
+              }
+              Row {
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                spacing: 6
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: root.keyCapture ? strings.t("key.press") : (root.shortcutLabel || strings.t("key.none"))
+                  color: Color.accent
+                  font.family: root.fontFamily
+                  font.pixelSize: 12
+                }
+                TextButton {
+                  label: root.keyCapture ? strings.t("key.cancel") : strings.t("key.change")
+                  enabled: !shortcutProc.running
+                  onClicked: { root.keyCapture = !root.keyCapture; root.keyStatus = root.keyCapture ? strings.t("key.hint") : ""; root.focusMain() }
+                }
+              }
+            }
+            Text {
+              visible: root.settingsTab === "prefs" && root.keyStatus !== ""
+              width: parent.width
+              wrapMode: Text.Wrap
+              textFormat: Text.PlainText
+              text: root.keyStatus
+              color: root.mutedColor
+              font.family: root.fontFamily
+              font.pixelSize: 11
+            }
             SettingRow {
               visible: root.settingsTab === "prefs"
               label: strings.t("fontSize")
