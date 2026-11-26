@@ -1,5 +1,7 @@
 # Omanotes
 
+![Omanotes: a note on the left, a canvas on the right](preview.png)
+
 A minimal, glassy scratch pad for [Omarchy](https://omarchy.org). Press
 **Super+Z** and a plain, see-through window fades in, with tabs at the top and
 a dot grid behind your text. It follows your Omarchy theme, floats above your
@@ -17,7 +19,9 @@ other windows on every workspace, and leaves the apps behind it clickable.
   back into a note), and right-clicking + opens a new note or canvas. The
   format bar then holds pen, eraser, a hand tool, a colour palette (ink and
   accent follow the theme, plus six fixed colours), pen size, zoom and clear.
-  Scroll or middle-drag to move around, Ctrl+scroll or pinch to zoom. Ctrl+V
+  Scroll or middle-drag to move around, Ctrl+scroll or pinch to zoom; each
+  canvas reopens where you left it. A drawing tablet's pen pressure sets the
+  line width. Ctrl+V
   (or the picture button) puts a picture on a canvas; with the hand tool,
   drag it to move, drag its corner to resize, and Delete removes it. Each
   canvas is saved as an `.svg` you can open anywhere, pictures included.
@@ -29,7 +33,9 @@ other windows on every workspace, and leaves the apps behind it clickable.
   step, so a crash never leaves a half-written note.
 - **Nothing is lost by accident.** A tab with text needs two presses to
   close, and closed notes go to `.trash` in the same folder, where the notes
-  list (Ctrl+O) can bring them back.
+  list (Ctrl+O) can bring them back. The list has a search box that matches
+  names and note text. Settings › Clean up deletes closed tabs older than 30
+  days and pictures nothing uses any more, after asking once.
 - **Moves and resizes like any floating window.** Drag the notch at the top
   to move it, or drag any edge to resize. It reopens where you left it.
 - **Quiet save indicator.** The notch turns the accent colour when
@@ -39,10 +45,13 @@ other windows on every workspace, and leaves the apps behind it clickable.
 
 ```sh
 omarchy plugin add https://github.com/Carlthegreatt/omanotes --enable
+sh ~/.config/omarchy/plugins/carl.notes/setup.sh
 ```
 
-It uses `wl-paste` (wl-clipboard) and `magick` (ImageMagick) for pictures;
-Omarchy ships both. Then add the key and the window rule to your Hyprland config.
+`setup.sh` adds the Super+Z key and the window rule below to your Hyprland
+config (backing up each file it changes as `<file>.bak.<time>`), skips anything
+already there, and leaves the key alone if Super+Z is taken. To do it by hand
+instead:
 
 `~/.config/hypr/bindings.lua`:
 
@@ -67,6 +76,20 @@ o.window({ title = "^carl-notes$" }, {
 
 Check the config with `hyprctl reload && hyprctl configerrors`.
 
+It uses `wl-paste` (wl-clipboard) and `magick` (ImageMagick) for pictures;
+Omarchy ships both.
+
+## Remove
+
+```sh
+omarchy plugin remove carl.notes
+```
+
+Then delete the two Omanotes blocks from `~/.config/hypr/bindings.lua` and
+`~/.config/hypr/looknfeel.lua` (or restore the `.bak.<time>` copies
+`setup.sh` made). Your notes stay in `~/Documents/Notes/Scratchpad` until you
+delete that folder.
+
 ## Use
 
 | Key or action        | What it does                              |
@@ -78,7 +101,7 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 | Ctrl+Shift+T         | Reopen the last closed tab                |
 | Ctrl+D               | Empty tab: note ⇄ canvas (a tab with content opens a new one) |
 | Ctrl+Tab, Ctrl+1–9   | Switch tabs                               |
-| Ctrl+O               | All notes, including closed ones          |
+| Ctrl+O               | All notes, including closed ones; type to search, Enter opens the first |
 | Ctrl+= / − / 0       | Text size bigger / smaller / reset (zoom on a canvas) |
 | Scroll / middle-drag | Move around a canvas (Ctrl+scroll or pinch zooms) |
 | Ctrl+V               | Paste text, or a picture (into a note or onto a canvas) |
@@ -95,8 +118,8 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 | Drag an edge         | Resize                                    |
 
 Settings: font size, background opacity, corner rounding, theme (Omarchy,
-dark or light), dot grid, new note,
-new canvas, open the notes folder, reset the window, notes list and guide.
+dark or light), dot grid, new note, new canvas, notes list, clean up, open the
+notes folder, reset the window and guide.
 
 You can also open a menu directly, for example to bind the notes list to a
 key:
@@ -130,11 +153,12 @@ rebuilt. Files from older versions, kept loose in the folder, are moved into
 
 - Notes are Markdown, so text colours and fonts per word aren't available;
   bold, italic, strikethrough, links and images are.
-- After a save, a literal `*word*` typed as text reads back as italic.
-- The eraser removes whole strokes. Zoom and position aren't saved: a canvas
-  reopens at 100% after a shell restart.
-- Closed notes stay in `.trash`, and pictures stay in `images/` after the
-  note or canvas using them is gone, until you clean them up yourself.
+- The eraser removes whole strokes. Pen pressure shows in this app; other
+  viewers draw a pressure stroke at one width.
+- Pictures in a note load only from its `images/` folder: a picture linked
+  from the web or elsewhere on disk isn't shown, and Ctrl+click opens only
+  web and mail links.
+- Undo can't bring back a picture that Clean up has already deleted.
 - Pasted pictures can be PNG, JPEG, GIF, WebP or BMP; an animated one keeps
   its first frame.
 - Typing in the third of a second before a shutdown or shell restart may not

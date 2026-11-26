@@ -54,5 +54,14 @@
   "theme.dark": "Dark",
   "theme.light": "Light",
   "guide.panKey": "Scroll / middle-drag",
-  "guide.pan": "Move around a canvas; Ctrl+scroll or pinch zooms. Hand tool: drag a picture, or its corner to resize; Delete removes it"
+  "guide.pan": "Move around a canvas; Ctrl+scroll or pinch zooms. Hand tool: drag a picture, or its corner to resize; Delete removes it",
+  "search": "Search notes",
+  "cleanup": "Clean up old files",
+  "cleanupConfirm": "Delete old closed tabs and unused pictures?",
+  "cleaning": "Cleaning up…",
+  "cleaned": {
+    "one": "Cleaned up: %1 file removed",
+    "other": "Cleaned up: %1 files removed"
+  },
+  "cleanupError": "Couldn't clean up"
 }

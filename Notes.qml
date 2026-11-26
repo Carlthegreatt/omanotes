@@ -4,6 +4,8 @@ import Quickshell.Io
 import QtQuick.Dialogs
 import qs.Commons
 import qs.Commons as Commons
+import "canvas.js" as Ink
+import "names.js" as Names
 
 // Notes: a plain, glassy scratch pad with tabs. The shell toggles it (Super+Z).
 // Every tab is its own Markdown file in ~/Documents/Notes/Scratchpad, named
@@ -56,7 +58,13 @@ Item {
   property bool settingsOpen: false
   property bool plusMenuOpen: false  // right-click on +
   property string modal: ""         // "", "notes" or "guide"
-  property var noteEntries: []      // for the notes list: { name, path, trashed, tabIndex }
+  property var noteEntries: []      // for the notes list: { name, path, trashed, tabIndex, search }
+  property string notesQuery: ""
+  // Matches the name or the text of a note (canvases by name).
+  readonly property var shownEntries: {
+    var q = notesQuery.trim().toLowerCase()
+    return q ? noteEntries.filter(function(e) { return e.search.indexOf(q) >= 0 }) : noteEntries
+  }
   readonly property bool isSaved: loaded && saveError === "" && pendingWrites === 0 && !saveTimer.running
   property int confirmCloseIndex: -1
   property bool editorDirty: false  // the editor changed since its text was last copied into the tab
@@ -188,7 +196,7 @@ Item {
     conv.textFormat = TextEdit.MarkdownText
     conv.text = md
     conv.textFormat = TextEdit.RichText
-    var html = cleanHtml(conv.text)
+    var html = Names.localImagesOnly(cleanHtml(conv.text))
     conv.text = ""
     // A width saved in the alt text, ![image|300](…), becomes the image's width again.
     return html.replace(/<img [^>]*>/g, function(tag) {
@@ -208,7 +216,7 @@ Item {
   }
 
   function imageTag(src, width) {
-    return '<img src="' + escapeHtml(src) + '" alt="image|' + width + '" width="' + width + '" />'
+    return '<img src="' + Names.escapeHtml(src) + '" alt="image|' + width + '" width="' + width + '" />'
   }
 
   // The image right after the cursor, or right before it; -1 if neither.
@@ -259,7 +267,7 @@ Item {
 
   function serialize() {
     conv.textFormat = TextEdit.RichText
-    conv.text = cleanHtml(editor.text)
+    conv.text = Names.protectLiterals(cleanHtml(editor.text))
     conv.textFormat = TextEdit.MarkdownText
     var plain = conv.getText(0, conv.length), out = [], start = 0
     var blocks = plain.split(" ")
@@ -271,17 +279,7 @@ Item {
     conv.textFormat = TextEdit.RichText
     conv.text = ""
     while (out.length && out[out.length - 1] === "&nbsp;") out.pop()
-    return out.length ? out.join("\n\n") + "\n" : ""
-  }
-
-  function escapeHtml(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;") }
-
-  // A note from before formatting: every line becomes its own paragraph and
-  // characters Markdown would treat as formatting are escaped.
-  function plainToMarkdown(text) {
-    return String(text || "").split("\n").map(function(line) {
-      return line.trim() === "" ? "&nbsp;" : line.replace(/([\\`*_{}\[\]<>()#+\-.!|~])/g, "\\$1")
-    }).join("\n\n").replace(/(\n\n&nbsp;)+$/, "") + "\n"
+    return out.length ? Names.restoreLiterals(out.join("\n\n")) + "\n" : ""
   }
 
   // First line of a note as plain text, for tab titles and file names.
@@ -297,47 +295,17 @@ Item {
       }
       return ""
     }
-    return markdownFirstLine(tab.md ? tab.text : plainToMarkdown(tab.text))
+    return Names.markdownFirstLine(tab.md ? tab.text : Names.plainToMarkdown(tab.text))
   }
 
-  function markdownFirstLine(md) {
-    var lines = String(md || "").split("\n")
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].replace(/&nbsp;/g, "").replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-        .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(#+|[-*+]|\d+\.)\s+/, "")
-        .replace(/(\*\*|__|~~|\*|_|`)/g, "").replace(/\\(.)/g, "$1").trim()
-      if (line) return line
-    }
-    return ""
-  }
-
-  // The file is named after the note's first line, made safe for a file name.
-  function baseName(line) {
-    line = String(line || "").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "").replace(/^\.+/, "").replace(/\s+/g, " ").trim()
-    // Keep names short: cut at the last word break before 32 characters.
-    if (line.length > 32) {
-      var cutAt = line.lastIndexOf(" ", 32)
-      line = line.slice(0, cutAt > 12 ? cutAt : 32).trim()
-    }
-    return line || strings.t("untitled")
-  }
-
-  // `base`.md, or `base` 2.md, 3… when another tab already uses the name.
-  function uniqueName(base, skip, list, ext) {
-    ext = ext || ".md"
-    var taken = function(name) {
-      return list.some(function(t, i) { return i !== skip && t.file.toLowerCase() === name.toLowerCase() })
-    }
-    var name = base + ext, n = 2
-    while (taken(name)) name = base + " " + (n++) + ext
-    return name
-  }
+  // The file is named after the note's first line, made safe and short.
+  function baseName(line) { return Names.baseName(line, strings.t("untitled")) }
 
   // Canvases are named "Canvas", "Canvas 2"… once, and keep that name.
   function makeTab(text, draw) {
     var tab = { file: "", text: text || "", cursor: 0, dirty: !!text, onDisk: false, md: true }
-    tab.file = draw ? uniqueName(strings.t("drawing"), -1, tabs, ".svg")
-                    : uniqueName(baseName(markdownFirstLine(tab.text)), -1, tabs)
+    tab.file = draw ? Names.uniqueName(strings.t("drawing"), -1, tabs, ".svg")
+                    : Names.uniqueName(baseName(Names.markdownFirstLine(tab.text)), -1, tabs)
     return tab
   }
 
@@ -386,15 +354,16 @@ Item {
         writeFile(indexPath + ".corrupt-" + Date.now(), raw)
       }
     }
-    var add = function(file, cursor, md) {
+    var add = function(file, cursor, md, view) {
       // Only plain names inside the folder; never follow a path out of it.
       if (!file || file.indexOf("/") >= 0 || seen[file]) return
       seen[file] = true
-      list.push({ file: file, text: readFile(pathOf(file)), cursor: cursor | 0, dirty: false, onDisk: !!onDisk[file], md: md })
+      list.push({ file: file, text: readFile(pathOf(file)), cursor: cursor | 0, dirty: false, onDisk: !!onDisk[file], md: md,
+                  view: view ? Ink.sanitizeView(view, minZoom, maxZoom) : undefined })
     }
     // Notes listed without `md` were saved before formatting existed: plain text.
     if (parsed && Array.isArray(parsed.tabs))
-      for (var i = 0; i < parsed.tabs.length; i++) if (parsed.tabs[i]) add(String(parsed.tabs[i].file || ""), parsed.tabs[i].cursor, parsed.tabs[i].md === true)
+      for (var i = 0; i < parsed.tabs.length; i++) if (parsed.tabs[i]) add(String(parsed.tabs[i].file || ""), parsed.tabs[i].cursor, parsed.tabs[i].md === true, parsed.tabs[i].view)
     // Notes on disk the index doesn't list (index lost, or a file dropped in) still open as tabs.
     for (var k = 0; k < filesOnDisk.length; k++) add(filesOnDisk[k], 0, true)
 
@@ -436,7 +405,7 @@ Item {
     var renamed = false
     for (var i = 0; i < tabs.length; i++) {
       var tab = tabs[i], old = null
-      var want = isDraw(tab) ? tab.file : uniqueName(baseName(firstLine(i)), i, tabs)
+      var want = isDraw(tab) ? tab.file : Names.uniqueName(baseName(firstLine(i)), i, tabs)
       if (want !== tab.file) {
         // A rename that only changes letter case writes in place, so the old copy isn't deleted.
         if (tab.onDisk && want.toLowerCase() !== tab.file.toLowerCase()) old = pathOf(tab.file)
@@ -449,7 +418,9 @@ Item {
         tab.dirty = false
         tab.onDisk = true
       }
-      index.push({ file: tab.file, cursor: i === current ? editor.cursorPosition : tab.cursor, md: tab.md })
+      var entry = { file: tab.file, cursor: i === current ? editor.cursorPosition : tab.cursor, md: tab.md }
+      if (isDraw(tab) && tab.view) entry.view = tab.view
+      index.push(entry)
     }
     if (renamed) revision++
     writeFile(indexPath, JSON.stringify({ tabs: index, current: current, settings: settings }, null, 2) + "\n")
@@ -478,7 +449,7 @@ Item {
     }
     if (!tab.md) {
       // First time a plain note is shown: convert it, and rewrite the file as Markdown.
-      tab.text = plainToMarkdown(tab.text)
+      tab.text = Names.plainToMarkdown(tab.text)
       tab.md = true
       tab.dirty = true
       scheduleSave()
@@ -596,7 +567,7 @@ Item {
   property int drawWidth: 3
   property var liveStroke: null
   // Zoom and pan of the pad: screen = stroke point * viewScale + pan. Kept per
-  // tab while the shell runs; the saved strokes never change.
+  // tab in the index; the saved strokes never change.
   property real viewScale: 1
   property real panX: 0
   property real panY: 0
@@ -605,14 +576,13 @@ Item {
 
   function setView(scale, x, y) {
     viewScale = scale; panX = x; panY = y
-    if (isDraw(tabs[current])) tabs[current].view = { s: scale, x: x, y: y }
+    if (isDraw(tabs[current])) { tabs[current].view = { s: scale, x: x, y: y }; scheduleSave() }
   }
   function panBy(dx, dy) { setView(viewScale, panX + dx, panY + dy) }
   // Zooms by `factor`, keeping the pad point (x, y) under the pointer still.
   function zoomAt(x, y, factor) {
-    var ns = Math.max(minZoom, Math.min(maxZoom, viewScale * factor))
-    var f = ns / viewScale
-    setView(ns, x - (x - panX) * f, y - (y - panY) * f)
+    var v = Ink.zoomView({ s: viewScale, x: panX, y: panY }, x, y, factor, minZoom, maxZoom)
+    setView(v.s, v.x, v.y)
   }
   function zoomStep(dir) { zoomAt(pad.width / 2, pad.height / 2, dir > 0 ? 1.25 : 0.8) }
   function resetView() { setView(1, 0, 0) }
@@ -620,7 +590,10 @@ Item {
   property int selectedImage: -1    // picture picked with the hand tool (Delete removes it)
   property var grab: null           // { i, mode: "move" | "resize", sx, sy, item } while dragging one
 
-  function strokeColor(s) { return s.c === "accent" ? Color.accent : s.c === "ink" ? root.fgColor : s.c }
+  function inkColors() { return { ink: String(root.fgColor), accent: String(Color.accent), bg: String(root.bgColor) } }
+  function strokeColor(s) { return Ink.colorOf(s, inkColors()) }
+  function svgText(list) { return Ink.svgText(list, inkColors()) }
+  function parseSvg(text) { return Ink.parseSvg(text) }
 
   function setStrokes(next) {
     strokes = next
@@ -637,7 +610,8 @@ Item {
   function redoDraw() { if (!redoStack.length) return; selectedImage = -1; undoStack = undoStack.concat([strokes]); setStrokes(redoStack[redoStack.length - 1]); redoStack = redoStack.slice(0, -1) }
   function clearDrawing() { if (!strokes.length) return; selectedImage = -1; pushUndo(strokes); setStrokes([]) }
 
-  function penDown(x, y) {
+  // pressure: 0–1 from a pen, undefined from a mouse.
+  function penDown(x, y, pressure) {
     gestureStart = strokes
     liveStroke = null
     paletteOpen = false
@@ -646,15 +620,17 @@ Item {
     if (drawTool !== "pen") return
     x = Math.round(x * 10) / 10; y = Math.round(y * 10) / 10
     liveStroke = { c: drawColor, w: drawWidth, pts: [x, y, x, y] } // a tap leaves a dot
+    if (pressure !== undefined) liveStroke.pr = [Math.round(pressure * 100) / 100, Math.round(pressure * 100) / 100]
     live.requestPaint()
   }
 
-  function penMove(x, y) {
+  function penMove(x, y, pressure) {
     if (drawTool === "eraser") { eraseAt(x, y); return }
     if (!liveStroke) return
     var p = liveStroke.pts
     if (Math.abs(x - p[p.length - 2]) + Math.abs(y - p[p.length - 1]) < 1.5 / viewScale) return
     p.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10)
+    if (liveStroke.pr) liveStroke.pr.push(Math.round((pressure === undefined ? 1 : pressure) * 100) / 100)
     live.requestPaint()
   }
 
@@ -668,14 +644,8 @@ Item {
 
   // The eraser removes whole strokes it touches.
   function eraseAt(x, y) {
-    var next = strokes.filter(function(s) {
-      if (s.img) return true
-      var r = s.w / 2 + 6 / viewScale
-      for (var i = 0; i < s.pts.length; i += 2)
-        if (Math.abs(s.pts[i] - x) < r && Math.abs(s.pts[i + 1] - y) < r) return false
-      return true
-    })
-    if (next.length !== strokes.length) setStrokes(next)
+    var next = Ink.erase(strokes, x, y, viewScale)
+    if (next !== strokes) setStrokes(next)
   }
 
   function imageUrl(src) { return "file://" + drawDir + "/" + src }
@@ -696,59 +666,22 @@ Item {
       return
     }
     ctx.strokeStyle = strokeColor(s)
+    if (s.pr) {
+      // Pen pressure: each segment gets its own width.
+      for (var k = 2; k < s.pts.length; k += 2) {
+        ctx.lineWidth = s.w * Ink.pressureScale(s.pr[k / 2])
+        ctx.beginPath()
+        ctx.moveTo(s.pts[k - 2], s.pts[k - 1])
+        ctx.lineTo(s.pts[k], s.pts[k + 1])
+        ctx.stroke()
+      }
+      return
+    }
     ctx.lineWidth = s.w
     ctx.beginPath()
     ctx.moveTo(s.pts[0], s.pts[1])
     for (var i = 2; i < s.pts.length; i += 2) ctx.lineTo(s.pts[i], s.pts[i + 1])
     ctx.stroke()
-  }
-
-  function svgText(list) {
-    if (!list.length) return ""
-    var x0 = Infinity, y0 = Infinity, w = 0, h = 0, body = ""
-    for (var i = 0; i < list.length; i++) {
-      var s = list[i], pairs = []
-      if (s.img) {
-        x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y)
-        w = Math.max(w, s.x + s.w); h = Math.max(h, s.y + s.h)
-        body += '<image href="' + escapeHtml(s.img) + '" x="' + s.x + '" y="' + s.y + '" width="' + s.w + '" height="' + s.h + '" preserveAspectRatio="none"/>\n'
-        continue
-      }
-      for (var j = 0; j < s.pts.length; j += 2) {
-        x0 = Math.min(x0, s.pts[j] - s.w); y0 = Math.min(y0, s.pts[j + 1] - s.w)
-        w = Math.max(w, s.pts[j] + s.w); h = Math.max(h, s.pts[j + 1] + s.w)
-        pairs.push(s.pts[j] + "," + s.pts[j + 1])
-      }
-      body += '<polyline class="' + (s.c.charAt(0) === "#" ? "pen" : s.c) + '" stroke="' + strokeColor(s) + '" stroke-width="' + s.w + '" points="' + pairs.join(" ") + '"/>\n'
-    }
-    x0 = Math.floor(Math.min(0, x0 - 8)); y0 = Math.floor(Math.min(0, y0 - 8))
-    w = Math.ceil(w + 8) - x0; h = Math.ceil(h + 8) - y0
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="' + x0 + ' ' + y0 + ' ' + w + ' ' + h + '">\n'
-      + '<rect x="' + x0 + '" y="' + y0 + '" width="' + w + '" height="' + h + '" fill="' + root.bgColor + '"/>\n'
-      + '<g fill="none" stroke-linecap="round" stroke-linejoin="round">\n' + body + '</g>\n</svg>\n'
-  }
-
-  // Reads back what svgText wrote; anything else in the file is ignored.
-  function parseSvg(text) {
-    var out = [], re = /<(polyline|image) [^>]*>/g, m
-    var attr = function(tag, name) { var a = tag.match(new RegExp(" " + name + '="([^"]*)"')); return a ? a[1] : "" }
-    while ((m = re.exec(String(text || "")))) {
-      var tag = m[0]
-      if (m[1] === "image") {
-        // Only a picture in this canvas folder's images/, never a path out of it.
-        var href = attr(tag, "href"), box = [attr(tag, "x"), attr(tag, "y"), attr(tag, "width"), attr(tag, "height")].map(Number)
-        if (/^images\/[^\/]+$/.test(href) && box.every(isFinite) && box[2] > 0 && box[3] > 0)
-          out.push({ img: href, x: box[0], y: box[1], w: box[2], h: box[3] })
-        continue
-      }
-      var pts = attr(tag, "points").trim().split(/[\s,]+/).filter(function(v) { return v !== "" }).map(Number).filter(isFinite)
-      if (pts.length % 2) pts.pop()
-      if (pts.length === 2) pts.push(pts[0], pts[1])
-      var cls = attr(tag, "class"), stroke = attr(tag, "stroke")
-      var c = cls === "accent" || cls === "ink" ? cls : /^#[0-9a-fA-F]{6}$/.test(stroke) ? stroke.toLowerCase() : "ink"
-      if (pts.length) out.push({ c: c, w: Math.max(1, Math.min(40, Number(attr(tag, "stroke-width")) || 3)), pts: pts })
-    }
-    return out
   }
 
   // ---- Pictures on a canvas: placed by paste or the image button; the hand
@@ -757,40 +690,26 @@ Item {
     imageProbe.source = imageUrl(src)
     var nw = imageProbe.sourceSize.width || 400, nh = imageProbe.sourceSize.height || 300
     imageProbe.source = ""
-    var w = Math.round(Math.min(nw, 0.6 * pad.width / viewScale)), h = Math.round(w * nh / nw)
-    var x = Math.round((pad.width / 2 - panX) / viewScale - w / 2), y = Math.round((pad.height / 2 - panY) / viewScale - h / 2)
+    var b = Ink.placeImage(nw, nh, pad.width, pad.height, { s: viewScale, x: panX, y: panY })
     pushUndo(strokes)
-    setStrokes(strokes.concat([{ img: src, x: x, y: y, w: w, h: h }]))
+    setStrokes(strokes.concat([{ img: src, x: b.x, y: b.y, w: b.w, h: b.h }]))
     selectedImage = strokes.length - 1
     drawTool = "hand"
   }
 
   // World point (x, y): grab the top picture there. False if there is none.
   function handDown(x, y) {
-    var handle = 12 / viewScale
-    grab = null
-    selectedImage = -1
-    for (var i = strokes.length - 1; i >= 0; i--) {
-      var s = strokes[i]
-      if (!s.img) continue
-      var corner = Math.abs(x - (s.x + s.w)) < handle && Math.abs(y - (s.y + s.h)) < handle
-      if (corner || (x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h)) {
-        selectedImage = i
-        gestureStart = strokes
-        grab = { i: i, mode: corner ? "resize" : "move", sx: x, sy: y, item: s }
-        return true
-      }
-    }
-    return false
+    var hit = Ink.hitImage(strokes, x, y, viewScale)
+    selectedImage = hit ? hit.i : -1
+    grab = hit ? { i: hit.i, mode: hit.mode, sx: x, sy: y, item: strokes[hit.i] } : null
+    if (hit) gestureStart = strokes
+    return !!hit
   }
 
   function handMove(x, y) {
     if (!grab) return
-    var o = grab.item, n = { img: o.img, x: o.x, y: o.y, w: o.w, h: o.h }
-    if (grab.mode === "move") { n.x = Math.round(o.x + x - grab.sx); n.y = Math.round(o.y + y - grab.sy) }
-    else { n.w = Math.max(20, Math.round(o.w + x - grab.sx)); n.h = Math.round(n.w * o.h / o.w) }
     var next = strokes.slice()
-    next[grab.i] = n
+    next[grab.i] = Ink.dragImage(grab.item, grab.mode, x - grab.sx, y - grab.sy)
     setStrokes(next)
   }
 
@@ -798,6 +717,29 @@ Item {
     if (grab && strokes !== gestureStart) pushUndo(gestureStart)
     grab = null
     gestureStart = null
+  }
+
+  // Pad input in screen coordinates. A pen's pressure comes from the stylus
+  // handler; Qt also turns pen input into the mouse events that land here.
+  property bool panning: false
+  property real lastX: 0
+  property real lastY: 0
+  function padPress(x, y, button, pressure) {
+    pad.forceActiveFocus()
+    var wx = (x - panX) / viewScale, wy = (y - panY) / viewScale
+    if (button === Qt.RightButton) setSetting("toolbar", true)
+    else if (button === Qt.MiddleButton || (drawTool === "hand" && !handDown(wx, wy))) { panning = true; lastX = x; lastY = y }
+    else if (drawTool !== "hand") penDown(wx, wy, pressure)
+  }
+  function padMove(x, y, leftDown, pressure) {
+    if (panning) { panBy(x - lastX, y - lastY); lastX = x; lastY = y }
+    else if (grab) handMove((x - panX) / viewScale, (y - panY) / viewScale)
+    else if (leftDown) penMove((x - panX) / viewScale, (y - panY) / viewScale, pressure)
+  }
+  function padRelease(button) {
+    if (panning) panning = false
+    else if (grab) handUp()
+    else if (button === Qt.LeftButton) penUp()
   }
 
   function deleteSelectedImage() {
@@ -815,12 +757,51 @@ Item {
     console.assert(JSON.stringify(parseSvg(svgText(sample))) === JSON.stringify(sample), "carl.notes: drawing save/load round trip failed")
   }
 
+  // ---- Clean up (Settings) ---------------------------------------------------
+  // Deletes closed notes and canvases older than 30 days, and pictures no note
+  // or canvas (open, saved or closed) refers to. It waits until everything is
+  // on disk, so a picture just pasted into a note counts as used.
+  property bool cleanupConfirm: false
+  property string cleanupResult: ""
+  onSettingsOpenChanged: if (!settingsOpen) { cleanupConfirm = false; cleanupResult = "" }
+
+  function cleanUp() {
+    cleanupConfirm = false
+    cleanupResult = strings.t("cleaning")
+    save()
+    cleanupWait.start()
+  }
+  Timer {
+    id: cleanupWait
+    interval: 100
+    repeat: true
+    onTriggered: if (root.pendingWrites === 0 && !saveTimer.running) { stop(); cleanupProc.running = true }
+  }
+  Process {
+    id: cleanupProc
+    command: ["sh", "-c", 'cd "$1" || exit 1\n'
+      + 'n=$(find .trash -maxdepth 1 -type f -mtime +30 -print -delete | wc -l)\n'
+      + 'for d in Notes Canvases; do\n'
+      + '  for f in "$d"/images/*; do\n'
+      + '    [ -f "$f" ] || continue\n'
+      + '    grep -rqF --include="*.md" --include="*.svg" -- "images/${f##*/}" Notes Canvases .trash 2>/dev/null || { rm -f -- "$f" && n=$((n + 1)); }\n'
+      + '  done\n'
+      + 'done\n'
+      + 'echo "$n"', "sh", root.notesDir]
+    stdout: StdioCollector { id: cleanupOut }
+    onExited: function(code) { var n = Number(cleanupOut.text.trim()) || 0
+      root.cleanupResult = code === 0 ? strings.tn("cleaned", n).arg(Commons.I18n.formatNumber(n)) : strings.t("cleanupError") }
+  }
+
   // ---- Notes list (Ctrl+O) ----------------------------------------------
   function showNotes() {
     settingsOpen = false
+    syncCurrent()
     modal = "notes"
     noteEntries = []
+    notesQuery = ""
     notesListProc.running = true
+    Qt.callLater(function() { notesSearch.forceActiveFocus() })
   }
 
   Process {
@@ -835,7 +816,9 @@ Item {
         rows.sort(function(a, b) { return b.time - a.time })
         var out = []
         // Open tabs first, in tab order; then other notes in the folder; then closed ones, newest first.
-        for (var i = 0; i < root.tabs.length; i++) out.push({ name: root.title(i), path: "", trashed: false, tabIndex: i })
+        var searchText = function(name, file, text) { return (name + "\n" + (/\.svg$/i.test(file) ? "" : String(text).slice(0, 20000))).toLowerCase() }
+        for (var i = 0; i < root.tabs.length; i++)
+          out.push({ name: root.title(i), path: "", trashed: false, tabIndex: i, search: searchText(root.title(i), root.tabs[i].file, root.tabs[i].text) })
         for (var pass = 0; pass < 2; pass++) {
           for (var k = 0; k < rows.length; k++) {
             var trashed = rows[k].dir === root.trashDir
@@ -843,9 +826,10 @@ Item {
             if (!trashed && root.tabs.some(function(t) { return t.file === rows[k].file })) continue
             var path = rows[k].dir + "/" + rows[k].file
             // Show the note's first line; older notes were saved under generated names.
-            var name = /\.svg$/i.test(path) ? rows[k].file.replace(/( ~\d{8}-\d{6})?\.svg$/i, "")
-                                              : root.baseName(root.markdownFirstLine(root.readFile(path)))
-            out.push({ name: name, path: path, trashed: trashed, tabIndex: -1 })
+            // (not named `text`: a var is hoisted and would hide the collector's text above)
+            var svg = /\.svg$/i.test(path), body = svg ? "" : root.readFile(path)
+            var name = svg ? rows[k].file.replace(/( ~\d{8}-\d{6})?\.svg$/i, "") : root.baseName(Names.markdownFirstLine(body))
+            out.push({ name: name, path: path, trashed: trashed, tabIndex: -1, search: searchText(name, path, body) })
           }
         }
         root.noteEntries = out
@@ -1327,7 +1311,7 @@ Item {
             acceptedModifiers: Qt.ControlModifier
             onTapped: function(point) {
               var link = editor.linkAt(point.position.x, point.position.y)
-              if (link) Qt.openUrlExternally(link)
+              if (link && Names.isOpenableLink(link)) Qt.openUrlExternally(link)
             }
           }
           HoverHandler { cursorShape: editor.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
@@ -1345,14 +1329,27 @@ Item {
         clip: true
         Keys.onPressed: function(event) { root.handleKey(event) }
 
+        // While the view moves, the last drawing is shifted and scaled to match
+        // (cheap), and the strokes are redrawn at most every 100ms (costly on big canvases).
         Canvas {
           id: inkCanvas
-          anchors.fill: parent
+          width: pad.width
+          height: pad.height
+          property real paintedS: 1
+          property real paintedX: 0
+          property real paintedY: 0
+          readonly property real k: root.viewScale / paintedS
+          x: root.panX - k * paintedX
+          y: root.panY - k * paintedY
+          transform: Scale { xScale: inkCanvas.k; yScale: inkCanvas.k }
+          Timer { id: viewPaint; interval: 100; onTriggered: inkCanvas.requestPaint() }
           property color ink: root.fgColor  // repaint when the theme or mode changes
           property color accent: Color.accent
           property var list: root.strokes
-          property var view: [root.viewScale, root.panX, root.panY, root.selectedImage]
-          onViewChanged: { requestPaint(); live.requestPaint() }
+          property var view: [root.viewScale, root.panX, root.panY]
+          onViewChanged: { if (!viewPaint.running) viewPaint.start(); live.requestPaint() }
+          property int selection: root.selectedImage
+          onSelectionChanged: requestPaint()
           onInkChanged: requestPaint()
           onAccentChanged: requestPaint()
           onListChanged: requestPaint()
@@ -1361,11 +1358,12 @@ Item {
             var ctx = getContext("2d")
             ctx.reset()
             ctx.lineCap = "round"; ctx.lineJoin = "round"
-            ctx.translate(root.panX, root.panY); ctx.scale(root.viewScale, root.viewScale)
+            paintedS = root.viewScale; paintedX = root.panX; paintedY = root.panY
+            ctx.translate(paintedX, paintedY); ctx.scale(paintedS, paintedS)
             for (var i = 0; i < list.length; i++) root.paintStroke(ctx, list[i])
             var sel = list[root.selectedImage]
             if (sel && sel.img) {
-              var px = 1 / root.viewScale
+              var px = 1 / paintedS
               ctx.strokeStyle = Color.accent
               ctx.lineWidth = 1.5 * px
               ctx.strokeRect(sel.x, sel.y, sel.w, sel.h)
@@ -1392,33 +1390,20 @@ Item {
           id: padMouse
           anchors.fill: parent
           acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-          property bool panning: false
-          property real lastX: 0
-          property real lastY: 0
-          cursorShape: panning ? Qt.ClosedHandCursor : root.drawTool === "hand" ? Qt.OpenHandCursor : Qt.CrossCursor
-          onPressed: function(m) {
-            pad.forceActiveFocus()
-            if (m.button === Qt.RightButton) root.setSetting("toolbar", true)
-            else if (m.button === Qt.MiddleButton || (root.drawTool === "hand" && !root.handDown((m.x - root.panX) / root.viewScale, (m.y - root.panY) / root.viewScale))) { panning = true; lastX = m.x; lastY = m.y }
-            else if (root.drawTool === "hand") {}
-            else root.penDown((m.x - root.panX) / root.viewScale, (m.y - root.panY) / root.viewScale)
-          }
-          onPositionChanged: function(m) {
-            if (panning) { root.panBy(m.x - lastX, m.y - lastY); lastX = m.x; lastY = m.y }
-            else if (root.grab) root.handMove((m.x - root.panX) / root.viewScale, (m.y - root.panY) / root.viewScale)
-            else if (pressedButtons & Qt.LeftButton) root.penMove((m.x - root.panX) / root.viewScale, (m.y - root.panY) / root.viewScale)
-          }
-          onReleased: function(m) {
-            if (panning) panning = false
-            else if (root.grab) root.handUp()
-            else if (m.button === Qt.LeftButton) root.penUp()
-          }
+          cursorShape: root.panning ? Qt.ClosedHandCursor : root.drawTool === "hand" ? Qt.OpenHandCursor : Qt.CrossCursor
+          // Pen pressure while a stylus touches; undefined for a mouse.
+          readonly property var pressure: stylus.active ? stylus.point.pressure : undefined
+          onPressed: function(m) { root.padPress(m.x, m.y, m.button, pressure) }
+          onPositionChanged: function(m) { root.padMove(m.x, m.y, pressedButtons & Qt.LeftButton, pressure) }
+          onReleased: function(m) { root.padRelease(m.button) }
           onWheel: function(w) {
             if (w.modifiers & Qt.ControlModifier) root.zoomAt(w.x, w.y, Math.pow(1.0015, w.angleDelta.y))
             else if (w.pixelDelta.x || w.pixelDelta.y) root.panBy(w.pixelDelta.x, w.pixelDelta.y)
             else root.panBy(w.angleDelta.x / 2, w.angleDelta.y / 2)
           }
         }
+        // Only reads a pen's pressure (a passive grab), so its input still reaches padMouse.
+        PointHandler { id: stylus; acceptedDevices: PointerDevice.Stylus; target: null }
         PinchHandler {
           target: null
           property real last: 1
@@ -1596,6 +1581,38 @@ Item {
               font.bold: true
             }
 
+            Rectangle {
+              visible: root.modal === "notes"
+              width: parent.width
+              height: 28
+              radius: Math.min(6, root.radius)
+              color: root.tint(0.06)
+              TextInput {
+                id: notesSearch
+                anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+                verticalAlignment: TextInput.AlignVCenter
+                color: root.fgColor
+                selectionColor: Color.accent
+                selectedTextColor: root.bgColor
+                font.family: root.fontFamily
+                font.pixelSize: 12
+                clip: true
+                text: root.notesQuery
+                onTextEdited: root.notesQuery = text
+                Keys.onEscapePressed: { root.modal = ""; root.focusMain() }
+                Keys.onReturnPressed: if (root.shownEntries.length) root.openEntry(root.shownEntries[0])
+                Keys.onEnterPressed: if (root.shownEntries.length) root.openEntry(root.shownEntries[0])
+                Text {
+                  anchors.verticalCenter: parent.verticalCenter
+                  visible: !parent.text
+                  textFormat: Text.PlainText
+                  text: strings.t("search")
+                  color: root.mutedColor
+                  font: parent.font
+                }
+              }
+            }
+
             ListView {
               id: notesView
               visible: root.modal === "notes"
@@ -1604,7 +1621,7 @@ Item {
               clip: true
               spacing: 2
               boundsBehavior: Flickable.StopAtBounds
-              model: root.noteEntries
+              model: root.shownEntries
               delegate: Rectangle {
                 required property var modelData
                 width: notesView.width
@@ -1772,6 +1789,10 @@ Item {
           LinkRow { label: strings.t("newNote"); onClicked: { root.settingsOpen = false; root.newTab(false); Qt.callLater(root.focusMain) } }
           LinkRow { label: strings.t("newDrawing"); onClicked: { root.settingsOpen = false; root.newTab(true); Qt.callLater(root.focusMain) } }
           LinkRow { label: strings.t("notes"); onClicked: root.showNotes() }
+          LinkRow {
+            label: root.cleanupResult || (root.cleanupConfirm ? strings.t("cleanupConfirm") : strings.t("cleanup"))
+            onClicked: if (root.cleanupConfirm) root.cleanUp(); else if (!cleanupProc.running && !cleanupWait.running) { root.cleanupResult = ""; root.cleanupConfirm = true }
+          }
           LinkRow { label: strings.t("openFolder"); onClicked: { root.settingsOpen = false; Quickshell.execDetached(["xdg-open", root.notesDir]) } }
           LinkRow {
             label: strings.t("resetWindow")
