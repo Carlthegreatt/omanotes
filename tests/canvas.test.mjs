@@ -145,3 +145,90 @@ test('captured or old plain text stays literal: entities, indentation', () => {
   assert.equal(Names.plainToMarkdown('    code-like'), '&nbsp;&nbsp;&nbsp;&nbsp;code\\-like\n')
   assert.equal(Names.plainToMarkdown('a\n\nb'), 'a\n\n&nbsp;\n\nb\n')
 })
+
+// A hand-drawn-ish path: points along f(t), t in [0, 1], with a little wobble.
+const wobbly = (f, n = 60, amp = 1.5) => Array.from({ length: n + 1 }, (_, i) => {
+  const [x, y] = f(i / n)
+  return [x + amp * Math.sin(i * 1.7), y + amp * Math.cos(i * 2.3)]
+}).flat()
+
+test('shape snapping: line, rectangle and ellipse snap; a scribble does not', () => {
+  const line = Ink.recognize(wobbly((t) => [10 + 200 * t, 20 + 80 * t]))
+  assert.equal(line.length, 4)
+  const circle = Ink.recognize(wobbly((t) => [100 + 60 * Math.cos(2 * Math.PI * t), 100 + 40 * Math.sin(2 * Math.PI * t)]))
+  assert.equal(circle.length, 98)                                           // 49 points round the ellipse
+  const side = (t) => { const k = Math.min(Math.floor(t * 4), 3), p = t * 4 - k; return [[p, 0], [1, p], [1 - p, 1], [0, 1 - p]][k] }
+  const box = Ink.recognize(wobbly((t) => { const [u, v] = side(t); return [20 + 150 * u, 30 + 90 * v] }, 80))
+  assert.equal(box.length, 10)                                              // 4 corners and back
+  const scribble = Ink.recognize(wobbly((t) => [50 + 80 * t + 30 * Math.sin(t * 25), 50 + 60 * Math.sin(t * 9)]))
+  assert.equal(scribble, null)
+  assert.equal(Ink.recognize([0, 0, 1, 1, 2, 2]), null)                    // too short to guess
+})
+
+test('simplify keeps the shape with fewer points, pressure follows', () => {
+  const pts = [], pr = []
+  for (let i = 0; i <= 100; i++) { pts.push(i, i < 50 ? 0 : i - 50); pr.push(i / 100) }
+  const r = Ink.simplify(pts, pr, 0.5)
+  assert.deepEqual(r.pts, [0, 0, 50, 0, 100, 50])
+  assert.deepEqual(r.pr, [0, 0.5, 1])
+  assert.deepEqual(Ink.simplify([1, 1, 1, 1], undefined, 0.5).pts, [1, 1, 1, 1])
+})
+
+test('text boxes and highlighter strokes save and reload; bounds and fit', () => {
+  const list = [
+    { txt: 'Hello <b> & "you"', x: 10, y: 20, size: 20, c: 'accent' },
+    { c: 'ink', w: 18, pts: [0, 0, 50, 50], hl: true },
+    { c: '#61afef', w: 3, pts: [100, 100, 120, 130] },
+  ]
+  const back = Ink.parseSvg(Ink.svgText(list, colors))
+  assert.deepEqual(back, list)
+  assert.match(Ink.svgText(list, colors), /&lt;b&gt; &amp; &quot;you&quot;/)  // escaped in the file
+  const b = Ink.bounds(list)
+  assert.deepEqual([b.x, b.y], [-9, -9])
+  const v = Ink.fitView(b, 400, 300, 0.25, 4)
+  assert.ok(v.s > 0 && v.s <= 4)
+  assert.equal(Ink.bounds([]), null)
+  // the eraser removes a text box it touches, the hand tool moves and resizes it
+  assert.equal(Ink.erase(list, 15, 25, 1).length, 2)
+  const hit = Ink.hitImage(list, 15, 25, 1)
+  assert.deepEqual(hit, { i: 0, mode: 'move' })
+  assert.equal(Ink.dragImage(list[0], 'resize', Ink.itemBox(list[0]).w, 0).size, 40)
+})
+
+test('reminders: times and durations in a line', () => {
+  const now = new Date(2026, 10, 27, 14, 0, 0)
+  assert.deepEqual(Names.parseReminder('call dentist @15:00', now).minutes, 60)
+  assert.equal(Names.parseReminder('call dentist @15:00', now).message, 'call dentist')
+  assert.equal(Names.parseReminder('standup @9am', now).minutes, 19 * 60)        // tomorrow
+  assert.equal(Names.parseReminder('tea @2:30pm', now).minutes, 30)
+  assert.equal(Names.parseReminder('check oven in 25m', now).minutes, 25)
+  assert.equal(Names.parseReminder('check oven in 25m', now).message, 'check oven')
+  assert.equal(Names.parseReminder('in 1h30m stretch', now).minutes, 90)
+  assert.equal(Names.parseReminder('⏰ in 2h', now).message, 'Reminder')
+  assert.equal(Names.parseReminder('room @3 is free', now), null)                // too vague
+  assert.equal(Names.parseReminder('email me@work.com', now), null)
+  assert.equal(Names.parseReminder('nothing here', now), null)
+  assert.equal(Names.parseReminder('@25:00', now), null)
+})
+
+test('links between notes survive a save', () => {
+  assert.equal(Names.wikiToLinks('see [[Plans 2]] now'), 'see [Plans 2](note:Plans%202) now')
+  assert.equal(Names.linksToWiki('see [Plans 2](note:Plans%202) now'), 'see [[Plans 2]] now')
+  assert.equal(Names.linksToWiki('typed \\[\\[My\\_note\\]\\] here'), 'typed [[My_note]] here')
+  assert.equal(Names.wikiToLinks('escaped \\[[x]]'), 'escaped \\[[x]]')
+  assert.equal(Names.markdownFirstLine('[[Plans]]'), 'Plans')
+})
+
+test('checklists toggle and convert', () => {
+  assert.equal(Names.toggleChecklist('milk'), '- [ ] milk')
+  assert.equal(Names.toggleChecklist('- [ ] milk'), '- [x] milk')
+  assert.equal(Names.toggleChecklist('- [x] milk'), '- [ ] milk')
+  assert.equal(Names.toggleChecklist('- milk'), '- [ ] milk')
+  assert.equal(Names.toggleChecklist('&nbsp;'), '- [ ] ')
+})
+
+test('#tags match whole tags', () => {
+  assert.ok(Names.tagMatches('notes for #work today', '#work'))
+  assert.ok(!Names.tagMatches('the #workshop', '#work'))
+  assert.ok(Names.tagMatches('#Work', 'work'))
+})

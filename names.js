@@ -19,7 +19,7 @@ function plainToMarkdown(text) {
 function markdownFirstLine(md) {
   var lines = String(md || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
-    var line = lines[i].replace(/&nbsp;/g, "").replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    var line = lines[i].replace(/&nbsp;/g, "").replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[\[([^\]]+)\]\]/g, "$1")
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(#+|[-*+]|\d+\.)\s+/, "")
       .replace(/\\(.)|(\*\*|__|~~|\*|_|`)/g, function(m, escaped) { return escaped || "" }).trim()
     if (line) return line
@@ -89,4 +89,64 @@ function findAll(text, query) {
   var re = new RegExp(String(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), out = [], m
   while ((m = re.exec(String(text)))) out.push(m.index)
   return out
+}
+
+// A reminder written in a line: "@15:00", "@3pm", "@3:30pm", "in 25m",
+// "in 2h", "in 1h30m". Returns { minutes, message, at } (minutes from `now`,
+// at least 1; a time already past today means tomorrow) or null.
+function parseReminder(line, now) {
+  var text = String(line || "").replace(/^⏰\s*/, ""), m, minutes = -1, at = null
+  if ((m = text.match(/(^|\s)@(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?=\s|$)/i))) {
+    var h = Number(m[2]), min = Number(m[3] || 0), ap = (m[4] || "").toLowerCase()
+    if (ap === "pm" && h < 12) h += 12
+    if (ap === "am" && h === 12) h = 0
+    if (h > 23 || min > 59 || (!ap && !m[3])) m = null   // "@3" alone is too vague
+    else {
+      at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, min, 0)
+      if (at <= now) at = new Date(at.getTime() + 24 * 3600 * 1000)
+      minutes = Math.max(1, Math.ceil((at - now) / 60000))
+    }
+  }
+  if (minutes < 0 && (m = text.match(/(^|\s)in\s+(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:in(?:utes?)?)?)?(?=\s|$)/i)) && (m[2] || m[3])) {
+    minutes = Math.max(1, Number(m[2] || 0) * 60 + Number(m[3] || 0))
+    at = new Date(now.getTime() + minutes * 60000)
+  }
+  if (minutes < 0) return null
+  var message = text.replace(m[0], " ").replace(/\s+/g, " ").trim()
+  return { minutes: minutes, message: message || "Reminder", at: at }
+}
+
+// Links between notes: [[Name]] in the file, a note: link in the editor.
+function wikiToLinks(md) {
+  return String(md).replace(/(^|[^\\])\[\[([^\[\]\n]{1,200})\]\]/g, function(all, pre, name) {
+    return pre + "[" + name + "](note:" + encodeURIComponent(name) + ")"
+  })
+}
+function linksToWiki(md) {
+  return String(md)
+    .replace(/\[([^\]\n]*)\]\(note:([^)\s]*)\)/g, function(all, label, target) {
+      var name = label
+      try { name = decodeURIComponent(target) } catch (e) {}
+      return "[[" + name + "]]"
+    })
+    // typed as text: the writer escaped the brackets
+    .replace(/\\\[\\\[((?:[^\[\]\n\\]|\\.){1,200})\\\]\\\]/g, function(all, name) {
+      return "[[" + name.replace(/\\(.)/g, "$1") + "]]"
+    })
+}
+
+// One Markdown paragraph turned into a checklist item, or ticked / unticked.
+function toggleChecklist(block) {
+  var b = String(block)
+  if (/^\s*[-*] \[ \] /.test(b) || /^\s*[-*] \[ \]$/.test(b)) return b.replace(/\[ \]/, "[x]")
+  if (/^\s*[-*] \[[xX]\]/.test(b)) return b.replace(/\[[xX]\]/, "[ ]")
+  if (/^\s*[-*] /.test(b)) return b.replace(/^(\s*[-*] )/, "$1[ ] ")
+  if (b === "&nbsp;" || b.trim() === "") return "- [ ] "
+  return "- [ ] " + b
+}
+
+// A #tag query matches the whole tag only (#work, not #workshop).
+function tagMatches(text, tag) {
+  var t = String(tag).replace(/^#/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return t !== "" && new RegExp("(^|[\\s(])#" + t + "(?![\\w-])", "i").test(String(text))
 }
