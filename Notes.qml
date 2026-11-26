@@ -88,7 +88,7 @@ Item {
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   // ---- Shell contract ----------------------------------------------------
-  // Payload may name a modal to show: omarchy-shell shell summon carl.notes '{"modal":"guide"}'.
+  // Payload may name a modal to show: omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"guide"}'.
   function open(payloadJson) {
     opened = true
     try {
@@ -118,7 +118,7 @@ Item {
   }
 
   function dismiss() {
-    if (shell && typeof shell.hide === "function") shell.hide((manifest && manifest.id) || "carl.notes")
+    if (shell && typeof shell.hide === "function") shell.hide((manifest && manifest.id) || "io.github.carlthegreatt.omanotes")
     else close()
   }
 
@@ -754,7 +754,7 @@ Item {
 
   Component.onCompleted: {
     var sample = [{ c: "ink", w: 3, pts: [1, 2, 3.5, 4] }, { c: "accent", w: 8, pts: [5, 5, 5, 5] }, { c: "#61afef", w: 6, pts: [0, 0, 9, 9] }, { img: "images/a.png", x: -5, y: 2, w: 40, h: 30 }]
-    console.assert(JSON.stringify(parseSvg(svgText(sample))) === JSON.stringify(sample), "carl.notes: drawing save/load round trip failed")
+    console.assert(JSON.stringify(parseSvg(svgText(sample))) === JSON.stringify(sample), "omanotes: drawing save/load round trip failed")
   }
 
   // ---- Clean up (Settings) ---------------------------------------------------

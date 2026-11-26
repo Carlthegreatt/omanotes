@@ -45,7 +45,7 @@ other windows on every workspace, and leaves the apps behind it clickable.
 
 ```sh
 omarchy plugin add https://github.com/Carlthegreatt/omanotes --enable
-sh ~/.config/omarchy/plugins/carl.notes/setup.sh
+sh ~/.config/omarchy/plugins/io.github.carlthegreatt.omanotes/setup.sh
 ```
 
 `setup.sh` adds the Super+Z key and the window rule below to your Hyprland
@@ -57,7 +57,7 @@ instead:
 
 ```lua
 -- Omanotes. SUPER+Z is free by default.
-o.bind("SUPER + Z", "Notes", "omarchy-shell shell toggle carl.notes '{}'")
+o.bind("SUPER + Z", "Notes", "omarchy-shell shell toggle io.github.carlthegreatt.omanotes '{}'")
 ```
 
 `~/.config/hypr/looknfeel.lua` (or any file your `hyprland.lua` loads):
@@ -82,7 +82,7 @@ Omarchy ships both.
 ## Remove
 
 ```sh
-omarchy plugin remove carl.notes
+omarchy plugin remove io.github.carlthegreatt.omanotes
 ```
 
 Then delete the two Omanotes blocks from `~/.config/hypr/bindings.lua` and
@@ -125,9 +125,9 @@ You can also open a menu directly, for example to bind the notes list to a
 key:
 
 ```sh
-omarchy-shell shell summon carl.notes '{"modal":"notes"}'
-omarchy-shell shell summon carl.notes '{"modal":"guide"}'
-omarchy-shell shell summon carl.notes '{"modal":"format"}'   # show the format bar
+omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"notes"}'
+omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"guide"}'
+omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"format"}'   # show the format bar
 ```
 
 ## Files

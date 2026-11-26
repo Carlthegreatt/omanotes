@@ -27,15 +27,15 @@ add() {
 # Super+Z is free in Omarchy, but another binding may have taken it since.
 # Lua bindings show only their description, so the config file decides first.
 taken=""
-if ! grep -qF carl.notes "$hypr/bindings.lua" 2>/dev/null; then
+if ! grep -qF io.github.carlthegreatt.omanotes "$hypr/bindings.lua" 2>/dev/null; then
   taken=$(hyprctl binds -j 2>/dev/null | jq -r '.[] | select(.modmask == 64 and (.key | ascii_downcase) == "z") | (.description // .arg)' 2>/dev/null || true)
 fi
 if [ -n "$taken" ]; then
   echo "Super+Z is already bound (to \"$taken\")."
-  echo "Skipping the key. Bind another one to: omarchy-shell shell toggle carl.notes '{}'"
+  echo "Skipping the key. Bind another one to: omarchy-shell shell toggle io.github.carlthegreatt.omanotes '{}'"
 else
-  add bindings.lua "carl.notes" '-- Omanotes. SUPER+Z is free by default.
-o.bind("SUPER + Z", "Notes", "omarchy-shell shell toggle carl.notes '"'"'{}'"'"'")'
+  add bindings.lua "io.github.carlthegreatt.omanotes" '-- Omanotes. SUPER+Z is free by default.
+o.bind("SUPER + Z", "Notes", "omarchy-shell shell toggle io.github.carlthegreatt.omanotes '"'"'{}'"'"'")'
 fi
 
 add looknfeel.lua "carl-notes" '-- Omanotes: a floating window pinned to every workspace. The plugin sets its
