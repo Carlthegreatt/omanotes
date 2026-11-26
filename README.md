@@ -119,9 +119,17 @@ delete that folder.
 | Double-click the notch | Re-centre at the default size           |
 | Drag an edge         | Resize                                    |
 
-Settings: font size, background opacity, corner rounding, theme (Omarchy,
-dark or light), dot grid, new note, new canvas, notes list, clean up, open the
-notes folder, reset the window, guide and welcome tour.
+Settings has two tabs. **General**: new note, new canvas, notes list, clean
+up, open the notes folder, reset the window, guide and welcome tour.
+**Preferences**: font size, background opacity, corner rounding, theme
+(Omarchy, dark or light), and switches for:
+
+- Dot grid
+- Narrow text column (at most 720px wide, centred)
+- Hide when clicking outside (the window hides once another window takes focus)
+- Start a new note on open (an empty tab already open is reused)
+- Ask before closing a tab (on by default)
+- Clean up old files weekly (the Clean up action, run automatically)
 
 You can also open a menu directly, for example to bind the notes list to a
 key:
@@ -130,6 +138,7 @@ key:
 omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"notes"}'
 omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"guide"}'
 omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"welcome"}' # the welcome tour
+omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"preferences"}' # or "settings"
 omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"format"}'   # show the format bar
 ```
 

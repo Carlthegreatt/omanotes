@@ -36,7 +36,8 @@ Item {
   readonly property string legacyPath: home + "/.local/state/omarchy/carl.notes.json"
 
   // x/y < 0 means "centre on the screen".
-  readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, dots: true, toolbar: false, theme: "auto", x: -1, y: -1, w: 760, h: 480 })
+  readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, dots: true, toolbar: false, theme: "auto", x: -1, y: -1, w: 760, h: 480,
+                                      hideOnBlur: false, newOnOpen: false, narrow: false, confirmClose: true, autoClean: false, lastClean: 0 })
   readonly property int minW: 360
   readonly property int pad: 28     // one inset for tabs, text and the dot grid, on every side
   readonly property int minH: 220
@@ -56,6 +57,7 @@ Item {
   property var writeQueue: ({})     // path -> { busy, next }: one operation per file at a time
   property string saveError: ""
   property bool settingsOpen: false
+  property string settingsTab: "general"  // "general" or "prefs"; kept while the shell runs
   property bool plusMenuOpen: false  // right-click on +
   property string modal: ""         // "", "notes", "guide" or "welcome"
   // The welcome tour: shown on first use (no index and no notes yet), and from Settings.
@@ -101,12 +103,30 @@ Item {
       if (m === "notes") showNotes()
       else if (m === "guide") { settingsOpen = false; modal = "guide" }
       else if (m === "welcome") showTour()
+      else if (m === "settings" || m === "preferences") { modal = ""; settingsTab = m === "preferences" ? "prefs" : "general"; settingsOpen = true }
       else if (m === "format") setSetting("toolbar", true)
     } catch (e) {}
     if (mapped) return
+    // Preference: each opening starts on an empty note (an empty one already open is reused).
+    if (settings.newOnOpen && loaded) {
+      syncCurrent()
+      if (drawing || tabs[current].text.trim() !== "") newTab(false)
+    }
+    maybeAutoClean()
     placeProc.command = ["hyprctl", "eval", placementLua()]
     placeProc.running = true
     mapFallback.restart()
+  }
+
+  // Preference: hide once another window takes focus (clicking outside). A short
+  // delay rides out focus flicker; the image picker's own window doesn't count.
+  readonly property bool windowActive: card.Window.active
+  property bool pickerOpen: false
+  onWindowActiveChanged: if (windowActive) blurHide.stop(); else if (settings.hideOnBlur && opened && mapped) blurHide.restart()
+  Timer {
+    id: blurHide
+    interval: 200
+    onTriggered: if (!root.windowActive && root.settings.hideOnBlur && root.opened && root.mapped && !root.pickerOpen) root.dismiss()
   }
 
   // If hyprctl can't run, open anyway (centred) instead of never showing.
@@ -317,7 +337,7 @@ Item {
 
   // Settings come from a file on disk and some end up in Lua and font sizes,
   // so every number is checked to be finite and in range.
-  readonly property var limits: ({ fontSize: [10, 40], opacity: [0.1, 1], radius: [0, 40], x: [-1, 100000], y: [-1, 100000], w: [360, 10000], h: [220, 10000] })
+  readonly property var limits: ({ fontSize: [10, 40], opacity: [0.1, 1], radius: [0, 40], x: [-1, 100000], y: [-1, 100000], w: [360, 10000], h: [220, 10000], lastClean: [0, 1e14] })
   function sanitizeSettings(raw) {
     var s = {}
     for (var k in defaults) {
@@ -394,6 +414,7 @@ Item {
     loaded = true
     showCurrent()
     save()
+    maybeAutoClean()
   }
 
   // Copy the editor's Markdown into the current tab (only when it changed).
@@ -502,7 +523,7 @@ Item {
   function closeTab(index) {
     syncCurrent()
     var tab = tabs[index]
-    if (tab.text.trim() !== "" && confirmCloseIndex !== index) {
+    if (settings.confirmClose && tab.text.trim() !== "" && confirmCloseIndex !== index) {
       confirmCloseIndex = index
       return
     }
@@ -774,9 +795,16 @@ Item {
   property string cleanupResult: ""
   onSettingsOpenChanged: if (!settingsOpen) { cleanupConfirm = false; cleanupResult = "" }
 
-  function cleanUp() {
+  property bool cleanupQuiet: false  // the weekly run doesn't report in Settings
+  function maybeAutoClean() {
+    if (settings.autoClean && Date.now() - settings.lastClean > 7 * 24 * 3600 * 1000 && !cleanupProc.running && !cleanupWait.running) cleanUp(true)
+  }
+
+  function cleanUp(quiet) {
+    cleanupQuiet = !!quiet
+    setSetting("lastClean", Date.now())
     cleanupConfirm = false
-    cleanupResult = strings.t("cleaning")
+    cleanupResult = quiet ? "" : strings.t("cleaning")
     save()
     cleanupWait.start()
   }
@@ -799,6 +827,7 @@ Item {
       + 'echo "$n"', "sh", root.notesDir]
     stdout: StdioCollector { id: cleanupOut }
     onExited: function(code) { var n = Number(cleanupOut.text.trim()) || 0
+      if (root.cleanupQuiet) return
       root.cleanupResult = code === 0 ? strings.tn("cleaned", n).arg(Commons.I18n.formatNumber(n)) : strings.t("cleanupError") }
   }
 
@@ -912,6 +941,7 @@ Item {
     pasteTab = tabs[current]
     pasteToCanvas = drawing
     insertPos = editor.cursorPosition
+    pickerOpen = true
     imagePicker.open()
   }
 
@@ -921,7 +951,9 @@ Item {
     fileMode: FileDialog.OpenFile
     nameFilters: [strings.t("imageFiles") + " (*.png *.jpg *.jpeg *.gif *.webp *.bmp)"]
     currentFolder: "file://" + root.home + "/Pictures"
+    onRejected: root.pickerOpen = false
     onAccepted: {
+      root.pickerOpen = false
       if (copyImage.running) return
       var src = decodeURIComponent(String(selectedFile).replace(/^file:\/\//, ""))
       root.pendingImage = "images/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss-zzz") + ".png"
@@ -1273,7 +1305,10 @@ Item {
         id: flick
         visible: !root.drawing
         anchors { top: topBar.bottom; left: parent.left; right: parent.right; bottom: formatBar.visible ? formatBar.top : parent.bottom
-                  leftMargin: root.pad; rightMargin: root.pad; topMargin: 14; bottomMargin: formatBar.visible ? 10 : root.pad }
+                  // Preference: a readable column (at most 720px wide) in a wide window.
+                  leftMargin: Math.max(root.pad, root.settings.narrow ? (parent.width - 720) / 2 : 0)
+                  rightMargin: Math.max(root.pad, root.settings.narrow ? (parent.width - 720) / 2 : 0)
+                  topMargin: 14; bottomMargin: formatBar.visible ? 10 : root.pad }
         contentWidth: width
         contentHeight: editor.contentHeight
         clip: true
@@ -1791,71 +1826,90 @@ Item {
       }
 
       // ---- Settings popover: right-click the notch (or Ctrl+,) ----
+      // Two tabs: General (actions) and Preferences (how it looks and behaves).
       Rectangle {
+        id: settingsPanel
         visible: root.settingsOpen
         z: 11
         anchors { top: notch.bottom; horizontalCenter: parent.horizontalCenter; topMargin: 4 }
-        width: 280
-        height: settingsColumn.implicitHeight + 24
+        width: 300
+        height: Math.min(settingsTabs.height + settingsColumn.implicitHeight + 34, parent.height - notch.height - 12)
         radius: Math.min(8, root.radius)
         color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.94)
         border.width: 1
         border.color: root.tint(0.12)
 
-        Column {
-          id: settingsColumn
-          anchors { fill: parent; margins: 12 }
-          spacing: 6
+        Row {
+          id: settingsTabs
+          anchors { top: parent.top; left: parent.left; margins: 12 }
+          spacing: 4
+          TextButton { label: strings.t("tab.general"); primary: root.settingsTab === "general"; onClicked: root.settingsTab = "general" }
+          TextButton { label: strings.t("tab.prefs"); primary: root.settingsTab === "prefs"; onClicked: root.settingsTab = "prefs" }
+        }
 
-          SettingRow {
-            label: strings.t("fontSize")
-            value: root.settings.fontSize + "px"
-            onDecrease: root.setSetting("fontSize", Math.max(10, root.settings.fontSize - 1))
-            onIncrease: root.setSetting("fontSize", Math.min(40, root.settings.fontSize + 1))
-          }
-          SettingRow {
-            label: strings.t("opacity")
-            value: Math.round(root.settings.opacity * 100) + "%"
-            onDecrease: root.setSetting("opacity", Math.max(0.1, Math.round(root.settings.opacity * 20 - 1) / 20))
-            onIncrease: root.setSetting("opacity", Math.min(1, Math.round(root.settings.opacity * 20 + 1) / 20))
-          }
-          SettingRow {
-            label: strings.t("corners")
-            value: root.radius + "px"
-            onDecrease: root.setSetting("radius", Math.max(0, root.radius - 2))
-            onIncrease: root.setSetting("radius", Math.min(40, root.radius + 2))
-          }
-          SettingRow {
-            label: strings.t("theme")
-            value: strings.t("theme." + root.theme)
-            readonly property var order: ["auto", "dark", "light"]
-            onDecrease: root.setSetting("theme", order[(order.indexOf(root.theme) + 2) % 3])
-            onIncrease: root.setSetting("theme", order[(order.indexOf(root.theme) + 1) % 3])
-          }
-          SettingRow {
-            label: strings.t("dots")
-            value: root.settings.dots ? strings.t("on") : strings.t("off")
-            onDecrease: root.setSetting("dots", !root.settings.dots)
-            onIncrease: root.setSetting("dots", !root.settings.dots)
-          }
+        Flickable {
+          anchors { top: settingsTabs.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12; topMargin: 10 }
+          contentHeight: settingsColumn.implicitHeight
+          clip: true
+          boundsBehavior: Flickable.StopAtBounds
 
-          Rectangle { width: parent.width; height: 1; color: root.tint(0.08) }
+          Column {
+            id: settingsColumn
+            width: parent.width
+            spacing: 6
 
-          LinkRow { label: strings.t("newNote"); onClicked: { root.settingsOpen = false; root.newTab(false); Qt.callLater(root.focusMain) } }
-          LinkRow { label: strings.t("newDrawing"); onClicked: { root.settingsOpen = false; root.newTab(true); Qt.callLater(root.focusMain) } }
-          LinkRow { label: strings.t("notes"); onClicked: root.showNotes() }
-          LinkRow {
-            label: root.cleanupResult || (root.cleanupConfirm ? strings.t("cleanupConfirm") : strings.t("cleanup"))
-            onClicked: if (root.cleanupConfirm) root.cleanUp(); else if (!cleanupProc.running && !cleanupWait.running) { root.cleanupResult = ""; root.cleanupConfirm = true }
-          }
-          LinkRow { label: strings.t("openFolder"); onClicked: { root.settingsOpen = false; Quickshell.execDetached(["xdg-open", root.notesDir]) } }
-          LinkRow {
-            label: strings.t("resetWindow")
-            onClicked: { root.settingsOpen = false; root.resetGeometry() }
-          }
+            // Preferences
+            SettingRow {
+              visible: root.settingsTab === "prefs"
+              label: strings.t("fontSize")
+              value: root.settings.fontSize + "px"
+              onDecrease: root.setSetting("fontSize", Math.max(10, root.settings.fontSize - 1))
+              onIncrease: root.setSetting("fontSize", Math.min(40, root.settings.fontSize + 1))
+            }
+            SettingRow {
+              visible: root.settingsTab === "prefs"
+              label: strings.t("opacity")
+              value: Math.round(root.settings.opacity * 100) + "%"
+              onDecrease: root.setSetting("opacity", Math.max(0.1, Math.round(root.settings.opacity * 20 - 1) / 20))
+              onIncrease: root.setSetting("opacity", Math.min(1, Math.round(root.settings.opacity * 20 + 1) / 20))
+            }
+            SettingRow {
+              visible: root.settingsTab === "prefs"
+              label: strings.t("corners")
+              value: root.radius + "px"
+              onDecrease: root.setSetting("radius", Math.max(0, root.radius - 2))
+              onIncrease: root.setSetting("radius", Math.min(40, root.radius + 2))
+            }
+            SettingRow {
+              visible: root.settingsTab === "prefs"
+              label: strings.t("theme")
+              value: strings.t("theme." + root.theme)
+              readonly property var order: ["auto", "dark", "light"]
+              onDecrease: root.setSetting("theme", order[(order.indexOf(root.theme) + 2) % 3])
+              onIncrease: root.setSetting("theme", order[(order.indexOf(root.theme) + 1) % 3])
+            }
+            Rectangle { visible: root.settingsTab === "prefs"; width: parent.width; height: 1; color: root.tint(0.08) }
+            ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("dots"); key: "dots" }
+            ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.narrow"); key: "narrow" }
+            ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.hideOnBlur"); key: "hideOnBlur" }
+            ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.newOnOpen"); key: "newOnOpen" }
+            ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.confirmClose"); key: "confirmClose" }
+            ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.autoClean"); key: "autoClean" }
 
-          LinkRow { label: strings.t("guide"); onClicked: { root.settingsOpen = false; root.modal = "guide" } }
-          LinkRow { label: strings.t("tour"); onClicked: root.showTour() }
+            // General
+            LinkRow { visible: root.settingsTab === "general"; label: strings.t("newNote"); onClicked: { root.settingsOpen = false; root.newTab(false); Qt.callLater(root.focusMain) } }
+            LinkRow { visible: root.settingsTab === "general"; label: strings.t("newDrawing"); onClicked: { root.settingsOpen = false; root.newTab(true); Qt.callLater(root.focusMain) } }
+            LinkRow { visible: root.settingsTab === "general"; label: strings.t("notes"); onClicked: root.showNotes() }
+            LinkRow {
+              visible: root.settingsTab === "general"
+              label: root.cleanupResult || (root.cleanupConfirm ? strings.t("cleanupConfirm") : strings.t("cleanup"))
+              onClicked: if (root.cleanupConfirm) root.cleanUp(); else if (!cleanupProc.running && !cleanupWait.running) { root.cleanupResult = ""; root.cleanupConfirm = true }
+            }
+            LinkRow { visible: root.settingsTab === "general"; label: strings.t("openFolder"); onClicked: { root.settingsOpen = false; Quickshell.execDetached(["xdg-open", root.notesDir]) } }
+            LinkRow { visible: root.settingsTab === "general"; label: strings.t("resetWindow"); onClicked: { root.settingsOpen = false; root.resetGeometry() } }
+            LinkRow { visible: root.settingsTab === "general"; label: strings.t("guide"); onClicked: { root.settingsOpen = false; root.modal = "guide" } }
+            LinkRow { visible: root.settingsTab === "general"; label: strings.t("tour"); onClicked: root.showTour() }
+          }
         }
       }
     }
@@ -1970,6 +2024,38 @@ Item {
       dragThreshold: 0
       onActiveChanged: if (active) edge.Window.window.startSystemResize(edge.edges)
     }
+  }
+
+  component ToggleRow: Item {
+    id: trow
+    property string label
+    property string key          // the boolean setting it switches
+    readonly property bool on: !!root.settings[key]
+    width: parent ? parent.width : 0
+    height: 26
+    Text {
+      anchors { left: parent.left; right: knobTrack.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+      elide: Text.ElideRight
+      textFormat: Text.PlainText
+      text: trow.label
+      color: root.fgColor
+      font.family: root.fontFamily
+      font.pixelSize: 12
+    }
+    Rectangle {
+      id: knobTrack
+      anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+      width: 30; height: 16; radius: 8
+      color: trow.on ? Color.accent : root.tint(0.15)
+      Rectangle {
+        width: 12; height: 12; radius: 6
+        anchors.verticalCenter: parent.verticalCenter
+        x: trow.on ? parent.width - width - 2 : 2
+        color: trow.on ? root.bgColor : root.fgColor
+        Behavior on x { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+      }
+    }
+    MouseArea { anchors.fill: parent; onClicked: root.setSetting(trow.key, !trow.on) }
   }
 
   component TextButton: Rectangle {

@@ -4,8 +4,6 @@
   "opacity": "Opacity",
   "corners": "Corners",
   "dots": "Dot grid",
-  "on": "On",
-  "off": "Off",
   "closeTab": "Close?",
   "openFolder": "Open notes folder",
   "resetWindow": "Reset size and position",
@@ -78,5 +76,12 @@
   "tour.4.title": "Pictures and canvases",
   "tour.4.text": "Paste a screenshot with Ctrl+V. Right-click + (or Ctrl+D on an empty tab) for a canvas to draw on: pen, colours, zoom, and pictures you can move and resize.",
   "tour.5.title": "That's it",
-  "tour.5.text": "Press F1 for every shortcut. You can see this tour again from Settings."
+  "tour.5.text": "Press F1 for every shortcut. You can see this tour again from Settings.",
+  "tab.general": "General",
+  "tab.prefs": "Preferences",
+  "pref.narrow": "Narrow text column",
+  "pref.hideOnBlur": "Hide when clicking outside",
+  "pref.newOnOpen": "Start a new note on open",
+  "pref.confirmClose": "Ask before closing a tab",
+  "pref.autoClean": "Clean up old files weekly"
 }
