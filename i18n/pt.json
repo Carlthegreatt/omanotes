@@ -163,5 +163,6 @@
   "a11y.size": "Espessura da caneta",
   "a11y.newTab": "Nova aba (clique direito: nota ou tela)",
   "a11y.less": "menos",
-  "a11y.more": "mais"
+  "a11y.more": "mais",
+  "edit.mismatch": "Essa linha não foi encontrada na nota salva; reabra a nota e tente de novo"
 }

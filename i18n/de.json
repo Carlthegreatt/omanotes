@@ -163,5 +163,6 @@
   "a11y.size": "Stiftbreite",
   "a11y.newTab": "Neuer Tab (Rechtsklick: Notiz oder Zeichenfläche)",
   "a11y.less": "weniger",
-  "a11y.more": "mehr"
+  "a11y.more": "mehr",
+  "edit.mismatch": "Diese Zeile wurde in der gespeicherten Notiz nicht gefunden; öffne die Notiz neu und versuch es noch einmal"
 }

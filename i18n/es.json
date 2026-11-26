@@ -163,5 +163,6 @@
   "a11y.size": "Grosor del lápiz",
   "a11y.newTab": "Pestaña nueva (clic derecho: nota o lienzo)",
   "a11y.less": "menos",
-  "a11y.more": "más"
+  "a11y.more": "más",
+  "edit.mismatch": "No se encontró esa línea en la nota guardada; vuelve a abrir la nota e inténtalo de nuevo"
 }

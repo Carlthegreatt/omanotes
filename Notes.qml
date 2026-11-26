@@ -128,17 +128,13 @@ Item {
       return
     }
     opened = true
+    var payload = {}
+    try { payload = JSON.parse(payloadJson || "{}") || {} } catch (e) {}
+    var asked = payload.daily === true || payload.paste === true || payload["new"] === true || !!payload.modal
+    if (loaded) applyOpenOptions(payload)
+    else pendingOpen = payload            // applied when the notes have loaded
     try {
-      var payload = JSON.parse(payloadJson || "{}")
-      if (payload && payload.daily === true && loaded) openDaily()
-      // {"paste":true}: a screenshot (or text) on the clipboard goes into the open note or canvas
-      if (payload && payload.paste === true && loaded) Qt.callLater(pasteClipboard)
-      if (payload && payload["new"] === true && loaded) {
-        syncCurrent()
-        if (drawing || tabs[current].text.trim() !== "") newTab(false)
-        Qt.callLater(focusMain)
-      }
-      var m = payload ? payload.modal : undefined
+      var m = payload.modal
       if (m === "notes") showNotes()
       else if (m === "guide") { settingsOpen = false; readShortcut(); modal = "guide" }
       else if (m === "welcome") showTour()
@@ -147,7 +143,7 @@ Item {
     } catch (e) {}
     if (mapped) return
     // Preference: each opening starts on an empty note (an empty one already open is reused).
-    if (settings.newOnOpen && loaded) {
+    if (settings.newOnOpen && loaded && !asked) {
       syncCurrent()
       if (drawing || tabs[current].text.trim() !== "") newTab(false)
     }
@@ -173,6 +169,19 @@ Item {
     }
   }
   property real hiddenByClickAt: 0
+
+  // Open options that act on notes: {"daily":true}, {"paste":true} (a screenshot
+  // or text on the clipboard goes into the open note or canvas), {"new":true}.
+  property var pendingOpen: null
+  function applyOpenOptions(payload) {
+    if (payload.daily === true) openDaily()
+    if (payload.paste === true) Qt.callLater(pasteClipboard)
+    if (payload["new"] === true) {
+      syncCurrent()
+      if (drawing || tabs[current].text.trim() !== "") newTab(false)
+      Qt.callLater(focusMain)
+    }
+  }
 
   // If hyprctl can't run, open anyway (centred) instead of never showing.
   Timer { id: mapFallback; interval: 500; onTriggered: if (root.opened && !root.mapped) root.mapped = true }
@@ -488,6 +497,7 @@ Item {
     var waiting = pendingCaptures
     pendingCaptures = []
     for (var c = 0; c < waiting.length; c++) capture(waiting[c])
+    if (pendingOpen) { var po = pendingOpen; pendingOpen = null; applyOpenOptions(po) }
     publish()
   }
 
@@ -497,7 +507,7 @@ Item {
   // changed there, then the note is shown again with the cursor where it was.
   function blockRange(pos) {
     var plain = editor.getText(0, editor.length)
-    var start = plain.lastIndexOf("\u2029", pos - 1) + 1, end = plain.indexOf("\u2029", pos)
+    var start = pos > 0 ? plain.lastIndexOf("\u2029", pos - 1) + 1 : 0, end = plain.indexOf("\u2029", pos)
     return { start: start, end: end < 0 ? plain.length : end, index: plain.slice(0, start).split("\u2029").length - 1, text: plain.slice(start, end < 0 ? plain.length : end) }
   }
   function editBlock(pos, change) {
@@ -505,6 +515,11 @@ Item {
     var b = blockRange(pos), cursor = editor.cursorPosition
     var md = serialize().replace(/\n$/, ""), blocks = md === "" ? [] : md.split("\n\n")
     while (blocks.length <= b.index) blocks.push("&nbsp;")
+    // A code block can flatten into fewer paragraphs until the note is reopened:
+    // then the paragraph wouldn't be the cursor's line, so change nothing.
+    var same = function(md) { return Names.markdownFirstLine(md).replace(/^\[[ xX]\]\s*/, "").replace(/^\u23f0\s*/, "").replace(/\s+/g, " ").trim() }
+    var here = b.text.replace(/[\ufffc\u2028]/g, " ").replace(/^\u23f0\s*/, "").replace(/\s+/g, " ").trim()
+    if (here !== "" && same(blocks[b.index]) !== here) { showNotice(strings.t("edit.mismatch")); return }
     blocks[b.index] = change(blocks[b.index])
     var tab = tabs[current]
     tab.text = blocks.join("\n\n") + "\n"
@@ -541,6 +556,7 @@ Item {
     var src = info.src
     try { src = decodeURI(src) } catch (e) {}
     if (!/^images\/[^\/]+$/.test(src)) { showNotice(strings.t("ocr.how")); return }
+    if (ocrProc.running) return
     ocrAt = i + 1
     ocrTab = tabs[current]
     showNotice(strings.t("ocr.reading"))
@@ -835,8 +851,23 @@ Item {
     }
   }
 
+  // A file name for tab `skip` that no other tab uses and no other file on disk
+  // has: a note named like one that is closed or was dropped into the folder
+  // gets "Name 2" instead of writing over it. A tab keeps its own file.
+  function freeName(base, skip, ext) {
+    for (var n = 1; n < 1000; n++) {
+      var name = n === 1 ? base + ext : base + " " + n + ext, lower = name.toLowerCase()
+      if (tabs[skip] && tabs[skip].onDisk && tabs[skip].file.toLowerCase() === lower) return tabs[skip].file
+      var taken = tabs.some(function(t, i) { return i !== skip && t.file.toLowerCase() === lower })
+      if (!taken && readFile(pathOf(name)) === "") return name
+    }
+    return Names.uniqueName(base, skip, tabs, ext)
+  }
+
   // Copy the editor's Markdown into the current tab (only when it changed).
   function syncCurrent() {
+    commitText()   // a text box being typed on a canvas goes to that canvas before anything else
+
     if (!loaded || !editorDirty || !tabs[current] || drawing) return
     editorDirty = false
     var md = serialize()
@@ -860,7 +891,9 @@ Item {
           else startConflict(tab, disk)
         }
       }
-      var want = tab.conflict || isDraw(tab) ? tab.file : Names.uniqueName(baseName(firstLine(i)), i, tabs)
+      var want = tab.conflict || (isDraw(tab) && tab.onDisk) ? tab.file
+               : isDraw(tab) ? freeName(tab.file.replace(/( \d+)?\.svg$/i, ""), i, ".svg")
+               : freeName(baseName(firstLine(i)), i, ".md")
       if (want !== tab.file) {
         // A rename that only changes letter case writes in place, so the old copy isn't deleted.
         if (tab.onDisk && want.toLowerCase() !== tab.file.toLowerCase()) old = pathOf(tab.file)
@@ -1277,7 +1310,8 @@ Item {
     onTriggered: if (root.pendingWrites === 0 && !saveTimer.running) {
       stop()
       if (!root.copyTab) return
-      copyProc.command = ["sh", "-c", 'rsvg-convert "$1" | wl-copy --type image/png', "sh", root.pathOf(root.copyTab.file)]
+      copyProc.command = ["sh", "-c", 't=$(mktemp --suffix=.png) || exit 1; rsvg-convert "$1" -o "$t" && [ -s "$t" ] && wl-copy --type image/png < "$t"; r=$?; rm -f "$t"; exit $r',
+                          "sh", root.pathOf(root.copyTab.file)]
       copyProc.running = true
     }
   }
@@ -2253,7 +2287,7 @@ Item {
         readonly property bool showClipboard: !root.drawing && avail >= 438   // 12 buttons, 4 dividers, size label
         readonly property bool compact: root.drawing ? avail < 590 : !showClipboard && avail < 339   // drawing: 16 buttons, zoom label, 5 dividers
         readonly property bool narrow: root.drawing && avail < 500    // canvas: zoom -/+, copy and redo go (keys still work)
-        readonly property bool tiny: root.drawing && avail < 380      // canvas: image, clear and the zoom label go too
+        readonly property bool tiny: root.drawing && avail < 380      // canvas: clear and the zoom label go too
         anchors { bottom: parent.bottom; bottomMargin: 12; horizontalCenter: parent.horizontalCenter }
         width: formatRow.width + 12
         height: formatRow.height + 8

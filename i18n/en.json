@@ -52,7 +52,7 @@
   "theme.dark": "Dark",
   "theme.light": "Light",
   "guide.panKey": "Scroll / middle-drag",
-  "guide.pan": "Move around a canvas; Ctrl+scroll or pinch zooms. Hand tool: drag a picture, or its corner to resize; Delete removes it",
+  "guide.pan": "Move around a canvas; Ctrl+scroll or pinch zooms. Hand tool: drag a picture or text box, or its corner to resize; Delete removes it",
   "search": "Search notes",
   "cleanup": "Clean up old files",
   "cleanupConfirm": "Delete old closed tabs and unused pictures?",
@@ -163,5 +163,6 @@
   "a11y.size": "Pen size",
   "a11y.newTab": "New tab (right-click: note or canvas)",
   "a11y.less": "less",
-  "a11y.more": "more"
+  "a11y.more": "more",
+  "edit.mismatch": "Couldn't find that line in the saved note; reopen the note and try again"
 }

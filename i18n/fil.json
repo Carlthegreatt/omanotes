@@ -163,5 +163,6 @@
   "a11y.size": "Kapal ng pen",
   "a11y.newTab": "Bagong tab (right-click: tala o canvas)",
   "a11y.less": "bawasan",
-  "a11y.more": "dagdagan"
+  "a11y.more": "dagdagan",
+  "edit.mismatch": "Hindi makita ang linyang iyan sa naka-save na tala; buksan muli ang tala at subukan ulit"
 }

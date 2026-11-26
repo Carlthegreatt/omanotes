@@ -119,7 +119,8 @@ function parseReminder(line, now) {
 // Links between notes: [[Name]] in the file, a note: link in the editor.
 function wikiToLinks(md) {
   return String(md).replace(/(^|[^\\])\[\[([^\[\]\n]{1,200})\]\]/g, function(all, pre, name) {
-    return pre + "[" + name + "](note:" + encodeURIComponent(name) + ")"
+    // ( and ) are escaped too, or the link's ")" would end early
+    return pre + "[" + name + "](note:" + encodeURIComponent(name).replace(/[()]/g, function(c) { return c === "(" ? "%28" : "%29" }) + ")"
   })
 }
 function linksToWiki(md) {

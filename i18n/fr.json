@@ -163,5 +163,6 @@
   "a11y.size": "Épaisseur du stylo",
   "a11y.newTab": "Nouvel onglet (clic droit : note ou canevas)",
   "a11y.less": "moins",
-  "a11y.more": "plus"
+  "a11y.more": "plus",
+  "edit.mismatch": "Ligne introuvable dans la note enregistrée ; rouvrez la note et réessayez"
 }

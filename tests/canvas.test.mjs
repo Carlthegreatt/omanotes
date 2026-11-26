@@ -255,3 +255,8 @@ test('translations: every language has every key, with the same placeholders', (
     }
   }
 })
+
+test('links with brackets in the name survive a save', () => {
+  const md = 'see [[Fix (bug)]] now'
+  assert.equal(Names.linksToWiki(Names.wikiToLinks(md)), md)
+})
