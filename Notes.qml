@@ -536,7 +536,7 @@ Item {
     if (disk === false) return
     if (index === current && editorDirty) syncCurrent()   // fold in what's typed but not yet saved
     if (disk === tab.text) { tab.diskText = disk; return }
-    if (tab.dirty) { tab.conflict = disk; revision++; return }
+    if (tab.dirty) { startConflict(tab, disk); return }
     tab.text = disk
     tab.diskText = disk
     tab.md = true
@@ -544,6 +544,15 @@ Item {
     if (index === current) { tab.cursor = editor.cursorPosition; showCurrent() }
     else revision++
   }
+  // Unsaved edits now differ from the file: keep both. The unsaved version is
+  // also copied to the trash at once, so a restart or crash before the choice
+  // loses nothing.
+  function startConflict(tab, theirs) {
+    tab.conflict = theirs
+    writeFile(trashName(tab.file, "-unsaved"), tab.text)
+    revision++
+  }
+
   function checkAllDisks() { for (var i = 0; i < tabs.length; i++) checkDisk(i) }
   Timer { interval: 2000; repeat: true; running: root.opened && root.loaded; onTriggered: root.checkDisk(root.current) }
 
@@ -551,14 +560,14 @@ Item {
     return trashDir + "/" + file.replace(/(\.\w+)$/, " ~" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss") + (extra || "") + "$1")
   }
 
-  // The choice on a conflict: keep one version as the note; the other goes to
-  // the trash (the notes list can bring it back), so neither is lost.
+  // The choice on a conflict: keep one version as the note; the other is in the
+  // trash (the notes list can bring it back), so neither is lost.
   function resolveConflict(keepMine) {
     var tab = tabs[current]
     if (!tab || !tab.conflict) return
     syncCurrent()
     var theirs = tab.conflict
-    writeFile(trashName(tab.file), keepMine ? theirs : tab.text)
+    if (keepMine) writeFile(trashName(tab.file), theirs)   // the unsaved version went to the trash when this began
     tab.conflict = ""
     if (keepMine) {
       tab.diskText = theirs
@@ -598,7 +607,7 @@ Item {
         var disk = diskChanged(tab)
         if (disk !== false) {
           if (disk === tab.text) { tab.diskText = disk; tab.dirty = false }
-          else { tab.conflict = disk; revision++ }
+          else startConflict(tab, disk)
         }
       }
       var want = tab.conflict || isDraw(tab) ? tab.file : Names.uniqueName(baseName(firstLine(i)), i, tabs)
@@ -702,7 +711,7 @@ Item {
     // (queued behind any write still in flight for it).
     tab.dirty = false
     var original = pathOf(tab.file)
-    if (tab.conflict) writeFile(trashName(tab.file, "-other"), tab.conflict)
+    if (tab.conflict) writeFile(trashName(tab.file, "-other"), tab.conflict)   // the unsaved one is there already
     if (tab.text.trim() !== "") {
       writeFile(trashName(tab.file), tab.text, tab.onDisk ? function() { removeIfUnused(original) } : null)
       closedStack = closedStack.concat([{ text: tab.text, cursor: tab.cursor, draw: isDraw(tab) }])
