@@ -7,11 +7,21 @@
   "license": "MIT",
   "description": "A minimal, glassy scratch pad for Omarchy: note tabs saved as Markdown and named after their first line, canvas tabs for drawing, pasted screenshots, a format bar, and a fade in/out window toggled with Super+Z.",
   "kinds": [
-    "overlay"
+    "overlay",
+    "bar-widget",
+    "service"
   ],
   "keepLoaded": true,
   "entryPoints": {
-    "overlay": "Notes.qml"
+    "overlay": "Notes.qml",
+    "barWidget": "BarWidget.qml",
+    "service": "Service.qml"
   },
-  "homepage": "https://github.com/Carlthegreatt/omanotes"
+  "homepage": "https://github.com/Carlthegreatt/omanotes",
+  "barWidget": {
+    "displayName": "Omanotes",
+    "description": "Shows or hides your notes. Middle-click for the notes list, right-click for a new note. Turns the warning colour when a note needs attention.",
+    "category": "Productivity",
+    "allowMultiple": false
+  }
 }

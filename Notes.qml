@@ -24,6 +24,9 @@ Item {
   id: root
 
   property var shell: null
+  // The plugin's service (Service.qml), handed over by the shell: the bar icon
+  // reads from it whether the window is open and whether something needs attention.
+  property var service: null
   property var manifest: null
   property bool opened: false
 
@@ -74,7 +77,23 @@ Item {
     var q = notesQuery.trim().toLowerCase()
     return q ? noteEntries.filter(function(e) { return e.search.indexOf(q) >= 0 }) : noteEntries
   }
-  readonly property bool isSaved: loaded && saveError === "" && pendingWrites === 0 && !saveTimer.running
+  readonly property bool isSaved: loaded && saveError === "" && !hasConflict && pendingWrites === 0 && !saveTimer.running
+  property string notice: ""        // a passing message, e.g. an image that couldn't be added
+  Timer { id: noticeTimer; interval: 6000; onTriggered: root.notice = "" }
+  function showNotice(text) { notice = text; noticeTimer.restart() }
+  // A tab whose file changed in another app while it had unsaved edits waits for a choice.
+  readonly property bool hasConflict: { revision; return tabs.some(function(t) { return !!t.conflict }) }
+  readonly property bool needsAttention: saveError !== "" || hasConflict
+  function publish() {
+    var svc = service || (shell && typeof shell.serviceFor === "function" ? shell.serviceFor(pluginId) : null)
+    if (!svc) return
+    service = svc
+    svc.open = opened
+    svc.problem = needsAttention
+  }
+  onOpenedChanged: publish()
+  onNeedsAttentionChanged: publish()
+  onServiceChanged: publish()
   property int confirmCloseIndex: -1
   property bool editorDirty: false  // the editor changed since its text was last copied into the tab
   property bool loadingText: false  // set while showCurrent() fills the editor
@@ -101,7 +120,13 @@ Item {
   function open(payloadJson) {
     opened = true
     try {
-      var m = JSON.parse(payloadJson || "{}").modal
+      var payload = JSON.parse(payloadJson || "{}")
+      if (payload && payload["new"] === true && loaded) {
+        syncCurrent()
+        if (drawing || tabs[current].text.trim() !== "") newTab(false)
+        Qt.callLater(focusMain)
+      }
+      var m = payload ? payload.modal : undefined
       if (m === "notes") showNotes()
       else if (m === "guide") { settingsOpen = false; readShortcut(); modal = "guide" }
       else if (m === "welcome") showTour()
@@ -115,6 +140,7 @@ Item {
       if (drawing || tabs[current].text.trim() !== "") newTab(false)
     }
     maybeAutoClean()
+    if (loaded) checkAllDisks()
     placeProc.command = ["hyprctl", "eval", placementLua()]
     placeProc.running = true
     mapFallback.restart()
@@ -201,14 +227,37 @@ Item {
       return
     }
     var fv = writerComp.createObject(root, { path: path })
-    fv.saved.connect(function() { fv.destroy(); if (op.after) op.after(); done() })
+    fv.saved.connect(function() { fv.destroy(); clearFailure(path); if (op.after) op.after(); done() })
     fv.saveFailed.connect(function(error) {
-      saveError = strings.t("saveError").arg(path)
       fv.destroy()
+      failedOps[path] = op
+      failedCount = Object.keys(failedOps).length
+      saveError = strings.t("saveError").arg(path)
       done()
     })
     fv.setText(op.text)
   }
+
+  // A write that failed (a full disk, a folder without permission) stays on
+  // screen and is tried again every few seconds until it goes through. A newer
+  // write to the same file replaces it; one for a note renamed or closed since
+  // is dropped (the note's current text is written under its current name).
+  property var failedOps: ({})        // path -> the last write that failed there
+  property int failedCount: 0
+  function clearFailure(path) {
+    if (!failedOps[path]) return
+    delete failedOps[path]
+    failedCount = Object.keys(failedOps).length
+    if (failedCount === 0) saveError = ""
+  }
+  function retryFailed() {
+    for (var path in failedOps) {
+      var inNotes = path.indexOf(textDir + "/") === 0 || path.indexOf(drawDir + "/") === 0
+      if (inNotes && !tabs.some(function(t) { return pathOf(t.file) === path })) clearFailure(path)
+      else if (!writeQueue[path]) enqueue(path, failedOps[path])
+    }
+  }
+  Timer { interval: 5000; repeat: true; running: root.failedCount > 0; onTriggered: root.retryFailed() }
 
   Component { id: rmComp; Process {} }
 
@@ -390,7 +439,8 @@ Item {
       // Only plain names inside the folder; never follow a path out of it.
       if (!file || file.indexOf("/") >= 0 || seen[file]) return
       seen[file] = true
-      list.push({ file: file, text: readFile(pathOf(file)), cursor: cursor | 0, dirty: false, onDisk: !!onDisk[file], md: md,
+      var text = readFile(pathOf(file))
+      list.push({ file: file, text: text, diskText: text, cursor: cursor | 0, dirty: false, onDisk: !!onDisk[file], md: md,
                   view: view ? Ink.sanitizeView(view, minZoom, maxZoom) : undefined })
     }
     // Notes listed without `md` were saved before formatting existed: plain text.
@@ -421,6 +471,109 @@ Item {
     showCurrent()
     save()
     maybeAutoClean()
+    var waiting = pendingCaptures
+    pendingCaptures = []
+    for (var c = 0; c < waiting.length; c++) capture(waiting[c])
+    publish()
+  }
+
+  // ---- Capture without opening the window -----------------------------------
+  //   omarchy-shell io.github.carlthegreatt.omanotes append "some text"
+  // adds the text, with the time, to the Inbox note (made on first use) and
+  // saves it. The window stays as it is, so scripts and keybindings can send
+  // the clipboard, a selection or a thought straight in. The text is treated as
+  // plain text: anything that looks like formatting or markup is escaped.
+  property var pendingCaptures: []    // arrived before the notes were loaded
+  ShellIpc {
+    target: "io.github.carlthegreatt.omanotes"
+    function append(text: string): string { return root.capture(text) }
+  }
+
+  function capture(text) {
+    text = String(text === undefined || text === null ? "" : text)
+      .replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").slice(0, 20000)
+    if (text.trim() === "") return "nothing to add"
+    if (!loaded) { pendingCaptures = pendingCaptures.concat([text]); return "queued" }
+    var name = strings.t("inbox"), index = -1
+    for (var i = 0; i < tabs.length; i++)
+      if (!isDraw(tabs[i]) && firstLine(i).toLowerCase() === name.toLowerCase()) { index = i; break }
+    var stamp = new Date().toLocaleString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
+    var entry = Names.plainToMarkdown(stamp + "  " + text)
+    if (index < 0) {
+      tabs = tabs.concat([makeTab(Names.plainToMarkdown(name) + "\n" + entry)])
+    } else {
+      checkDisk(index)                      // take a change made elsewhere first, if the tab is clean
+      if (index === current) syncCurrent()
+      var tab = tabs[index]
+      if (!tab.md) { tab.text = Names.plainToMarkdown(tab.text); tab.md = true }
+      tab.text = tab.text.replace(/\s*$/, "") + "\n\n" + entry
+      tab.dirty = true
+      if (index === current) { tab.cursor = editor.cursorPosition; showCurrent() }
+    }
+    revision++
+    scheduleSave()
+    return "added to " + name
+  }
+
+  // ---- Notes changed by another app ----------------------------------------
+  // Each tab remembers the text it last read from or wrote to its file
+  // (diskText). Before writing, and every couple of seconds while the window is
+  // open, the file is compared with it: a tab with nothing unsaved takes the new
+  // version; one with unsaved edits keeps both and asks (tab.conflict holds the
+  // other version). A missing file is left alone: saving recreates it.
+  function diskChanged(tab) {
+    if (!tab || !tab.onDisk) return false
+    var path = pathOf(tab.file)
+    if (writeQueue[path] || failedOps[path]) return false   // our own write is still on its way
+    var disk = readFile(path)
+    return disk !== "" && disk !== tab.diskText ? disk : false
+  }
+
+  function checkDisk(index) {
+    var tab = tabs[index]
+    if (!tab || tab.conflict) return
+    var disk = diskChanged(tab)
+    if (disk === false) return
+    if (index === current && editorDirty) syncCurrent()   // fold in what's typed but not yet saved
+    if (disk === tab.text) { tab.diskText = disk; return }
+    if (tab.dirty) { tab.conflict = disk; revision++; return }
+    tab.text = disk
+    tab.diskText = disk
+    tab.md = true
+    tab.strokes = undefined
+    if (index === current) { tab.cursor = editor.cursorPosition; showCurrent() }
+    else revision++
+  }
+  function checkAllDisks() { for (var i = 0; i < tabs.length; i++) checkDisk(i) }
+  Timer { interval: 2000; repeat: true; running: root.opened && root.loaded; onTriggered: root.checkDisk(root.current) }
+
+  function trashName(file, extra) {
+    return trashDir + "/" + file.replace(/(\.\w+)$/, " ~" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss") + (extra || "") + "$1")
+  }
+
+  // The choice on a conflict: keep one version as the note; the other goes to
+  // the trash (the notes list can bring it back), so neither is lost.
+  function resolveConflict(keepMine) {
+    var tab = tabs[current]
+    if (!tab || !tab.conflict) return
+    syncCurrent()
+    var theirs = tab.conflict
+    writeFile(trashName(tab.file), keepMine ? theirs : tab.text)
+    tab.conflict = ""
+    if (keepMine) {
+      tab.diskText = theirs
+      tab.dirty = true
+      revision++
+      scheduleSave()
+    } else {
+      tab.text = theirs
+      tab.diskText = theirs
+      tab.dirty = false
+      tab.md = true
+      tab.strokes = undefined
+      tab.cursor = editor.cursorPosition
+      showCurrent()
+    }
   }
 
   // Copy the editor's Markdown into the current tab (only when it changed).
@@ -436,12 +589,19 @@ Item {
     saveTimer.stop()
     if (!loaded) return
     syncCurrent()
-    saveError = ""
     var index = []
     var renamed = false
     for (var i = 0; i < tabs.length; i++) {
       var tab = tabs[i], old = null
-      var want = isDraw(tab) ? tab.file : Names.uniqueName(baseName(firstLine(i)), i, tabs)
+      // Changed in another app since we last read or wrote it? Then don't write over it.
+      if (tab.dirty && !tab.conflict) {
+        var disk = diskChanged(tab)
+        if (disk !== false) {
+          if (disk === tab.text) { tab.diskText = disk; tab.dirty = false }
+          else { tab.conflict = disk; revision++ }
+        }
+      }
+      var want = tab.conflict || isDraw(tab) ? tab.file : Names.uniqueName(baseName(firstLine(i)), i, tabs)
       if (want !== tab.file) {
         // A rename that only changes letter case writes in place, so the old copy isn't deleted.
         if (tab.onDisk && want.toLowerCase() !== tab.file.toLowerCase()) old = pathOf(tab.file)
@@ -449,8 +609,10 @@ Item {
         tab.file = want
         renamed = true
       }
-      if (tab.dirty) {
-        writeFile(pathOf(tab.file), tab.text, old ? (function(path) { return function() { removeIfUnused(path) } })(old) : null)
+      if (tab.dirty && !tab.conflict) {
+        writeFile(pathOf(tab.file), tab.text, (function(t, text, oldPath) {
+          return function() { t.diskText = text; if (oldPath) removeIfUnused(oldPath) }
+        })(tab, tab.text, old))
         tab.dirty = false
         tab.onDisk = true
       }
@@ -508,6 +670,7 @@ Item {
     if (index < 0 || index >= tabs.length || index === current) return
     syncCurrent()
     tabs[current].cursor = editor.cursorPosition
+    checkDisk(index)   // before it becomes current, so a reload keeps its own cursor
     current = index
     confirmCloseIndex = -1
     showCurrent()
@@ -528,6 +691,7 @@ Item {
   // .trash rather than being deleted, and Ctrl+Shift+T brings it back.
   function closeTab(index) {
     syncCurrent()
+    checkDisk(index)
     var tab = tabs[index]
     if (settings.confirmClose && tab.text.trim() !== "" && confirmCloseIndex !== index) {
       confirmCloseIndex = index
@@ -538,10 +702,9 @@ Item {
     // (queued behind any write still in flight for it).
     tab.dirty = false
     var original = pathOf(tab.file)
+    if (tab.conflict) writeFile(trashName(tab.file, "-other"), tab.conflict)
     if (tab.text.trim() !== "") {
-      var stamp = Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss")
-      writeFile(trashDir + "/" + tab.file.replace(/(\.\w+)$/, " ~" + stamp + "$1"), tab.text,
-                tab.onDisk ? function() { removeIfUnused(original) } : null)
+      writeFile(trashName(tab.file), tab.text, tab.onDisk ? function() { removeIfUnused(original) } : null)
       closedStack = closedStack.concat([{ text: tab.text, cursor: tab.cursor, draw: isDraw(tab) }])
     }
     var next = tabs.slice()
@@ -894,9 +1057,10 @@ Item {
       tab = makeTab(text, /\.svg$/i.test(entry.path))
       tab.dirty = false
       tab.onDisk = true
+      tab.diskText = text
       writeFile(pathOf(tab.file), text, function() { removeFile(entry.path) })
     } else {
-      tab = { file: entry.path.slice(entry.path.lastIndexOf("/") + 1), text: text, cursor: 0, dirty: false, onDisk: true, md: true }
+      tab = { file: entry.path.slice(entry.path.lastIndexOf("/") + 1), text: text, diskText: text, cursor: 0, dirty: false, onDisk: true, md: true }
     }
     tabs = tabs.concat([tab])
     current = tabs.length - 1
@@ -991,7 +1155,7 @@ Item {
       // Placed only if the tab it was meant for is still open; the file stays in images/ either way.
       if (root.tabs[root.current] !== root.pasteTab) return
       if (code === 3) { if (!root.pasteToCanvas) { editor.paste(); root.markEdited() } return }
-      if (code !== 0) { root.saveError = strings.t("imageError"); return }
+      if (code !== 0) { root.showNotice(strings.t("imageError")); return }
       if (root.pasteToCanvas) { root.addCanvasImage(root.pendingImage); return }
       // Paragraph separators put the image on a line of its own.
       var src = encodeURI(root.pendingImage)
@@ -1346,7 +1510,8 @@ Item {
               anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
               textFormat: Text.PlainText
               text: tab.confirming ? strings.t("closeTab") : root.title(tab.index)
-              color: tab.confirming ? Color.urgent : (tab.isCurrent ? root.fgColor : root.mutedColor)
+              color: tab.confirming || (root.revision, !!root.tabs[tab.index] && !!root.tabs[tab.index].conflict) ? Color.urgent
+                     : (tab.isCurrent ? root.fgColor : root.mutedColor)
               font.family: root.fontFamily
               font.pixelSize: 12
             }
@@ -1381,11 +1546,37 @@ Item {
         }
       }
 
+      // ---- Changed in another app: keep which version? ----
+      Rectangle {
+        id: conflictBar
+        visible: { root.revision; return !!(root.tabs[root.current] && root.tabs[root.current].conflict) }
+        anchors { top: topBar.bottom; left: parent.left; right: parent.right; topMargin: 8; leftMargin: root.pad - 10; rightMargin: root.pad - 10 }
+        height: 34
+        radius: Math.min(8, root.radius)
+        color: Qt.rgba(Color.urgent.r, Color.urgent.g, Color.urgent.b, 0.14)
+        Text {
+          anchors { left: parent.left; leftMargin: 10; right: conflictButtons.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+          elide: Text.ElideRight
+          textFormat: Text.PlainText
+          text: strings.t("conflict.text")
+          color: root.fgColor
+          font.family: root.fontFamily
+          font.pixelSize: 12
+        }
+        Row {
+          id: conflictButtons
+          anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+          spacing: 4
+          TextButton { label: strings.t("conflict.theirs"); onClicked: { root.resolveConflict(false); root.focusMain() } }
+          TextButton { label: strings.t("conflict.mine"); primary: true; onClicked: { root.resolveConflict(true); root.focusMain() } }
+        }
+      }
+
       // ---- Editor ----
       Flickable {
         id: flick
         visible: !root.drawing
-        anchors { top: topBar.bottom; left: parent.left; right: parent.right; bottom: formatBar.visible ? formatBar.top : parent.bottom
+        anchors { top: conflictBar.visible ? conflictBar.bottom : topBar.bottom; left: parent.left; right: parent.right; bottom: formatBar.visible ? formatBar.top : parent.bottom
                   // Preference: a readable column (at most 720px wide) in a wide window.
                   leftMargin: Math.max(root.pad, root.settings.narrow ? (parent.width - 720) / 2 : 0)
                   rightMargin: Math.max(root.pad, root.settings.narrow ? (parent.width - 720) / 2 : 0)
@@ -1454,7 +1645,7 @@ Item {
         id: pad
         visible: root.drawing
         // Runs under the format bar, which floats on top, so strokes aren't cut off above it.
-        anchors { top: topBar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; topMargin: 6 }
+        anchors { top: conflictBar.visible ? conflictBar.bottom : topBar.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; topMargin: 6 }
         clip: true
         Keys.onPressed: function(event) { root.handleKey(event) }
 
@@ -1543,11 +1734,11 @@ Item {
 
       // Only shown when something is wrong.
       Text {
-        visible: root.saveError !== ""
+        visible: text !== ""
         anchors { left: parent.left; right: parent.right; bottom: formatBar.visible ? formatBar.top : parent.bottom; leftMargin: root.pad; rightMargin: root.pad; bottomMargin: 6 }
         elide: Text.ElideRight
         textFormat: Text.PlainText
-        text: root.saveError
+        text: root.saveError || root.notice
         color: Color.urgent
         font.family: root.fontFamily
         font.pixelSize: 11

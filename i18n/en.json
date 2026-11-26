@@ -96,5 +96,11 @@
   "key.saved": "Saved: %1 now shows or hides the notes.",
   "key.taken": "%1 is already used by “%2”. Try another.",
   "key.noFile": "~/.config/hypr/bindings.lua wasn't found.",
-  "key.failed": "Couldn't change it, so nothing was changed: %1"
+  "key.failed": "Couldn't change it, so nothing was changed: %1",
+  "conflict.text": "Changed in another app. The version you don't keep goes to the trash.",
+  "conflict.theirs": "Use theirs",
+  "conflict.mine": "Keep mine",
+  "inbox": "Inbox",
+  "bar.tooltip": "Notes: click to show or hide, middle-click for the notes list, right-click for a new note",
+  "bar.problem": "Notes: a save failed or a note needs a choice. Click to open."
 }
