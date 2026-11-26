@@ -63,5 +63,20 @@
     "one": "Cleaned up: %1 file removed",
     "other": "Cleaned up: %1 files removed"
   },
-  "cleanupError": "Couldn't clean up"
+  "cleanupError": "Couldn't clean up",
+  "tour": "Welcome tour",
+  "tour.skip": "Skip",
+  "tour.back": "Back",
+  "tour.next": "Next",
+  "tour.done": "Start writing",
+  "tour.1.title": "Welcome to Omanotes",
+  "tour.1.text": "A quiet scratch pad that floats above your windows. Super+Z shows or hides it, from any workspace. Just type: every change is saved a moment after you stop.",
+  "tour.2.title": "Tabs are notes",
+  "tour.2.text": "Each tab is a Markdown file in ~/Documents/Notes/Scratchpad/Notes, named after its first line. Ctrl+T opens a new tab and Ctrl+W closes one. Closed tabs wait in the trash: Ctrl+O lists every note, and you can search and bring them back.",
+  "tour.3.title": "The notch",
+  "tour.3.text": "The small bar at the top. Drag it to move the window, or drag an edge to resize. Right-click it for settings and middle-click it for the format bar. It turns the accent colour when everything is saved.",
+  "tour.4.title": "Pictures and canvases",
+  "tour.4.text": "Paste a screenshot with Ctrl+V. Right-click + (or Ctrl+D on an empty tab) for a canvas to draw on: pen, colours, zoom, and pictures you can move and resize.",
+  "tour.5.title": "That's it",
+  "tour.5.text": "Press F1 for every shortcut. You can see this tour again from Settings."
 }

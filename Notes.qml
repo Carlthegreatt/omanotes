@@ -57,7 +57,12 @@ Item {
   property string saveError: ""
   property bool settingsOpen: false
   property bool plusMenuOpen: false  // right-click on +
-  property string modal: ""         // "", "notes" or "guide"
+  property string modal: ""         // "", "notes", "guide" or "welcome"
+  // The welcome tour: shown on first use (no index and no notes yet), and from Settings.
+  readonly property int tourSteps: 5
+  property int tourStep: 0
+  function showTour() { settingsOpen = false; tourStep = 0; modal = "welcome" }
+  function tourNext() { if (tourStep < tourSteps - 1) tourStep++; else { modal = ""; focusMain() } }
   property var noteEntries: []      // for the notes list: { name, path, trashed, tabIndex, search }
   property string notesQuery: ""
   // Matches the name or the text of a note (canvases by name).
@@ -95,6 +100,7 @@ Item {
       var m = JSON.parse(payloadJson || "{}").modal
       if (m === "notes") showNotes()
       else if (m === "guide") { settingsOpen = false; modal = "guide" }
+      else if (m === "welcome") showTour()
       else if (m === "format") setSetting("toolbar", true)
     } catch (e) {}
     if (mapped) return
@@ -329,7 +335,7 @@ Item {
   // Notes from before the Notes/ and Canvases/ folders move in once; -n never
   // overwrites, so a clashing name stays where it was.
   Process {
-    command: ["sh", "-c", 'cd "$1" || exit 1; mkdir -p Notes Canvases .trash || exit 1\n'
+    command: ["sh", "-c", 'mkdir -p "$1" && cd "$1" || exit 1; mkdir -p Notes Canvases .trash || exit 1\n'
       + 'for f in *.md; do [ -f "$f" ] && mv -n -- "$f" Notes/; done\n'
       + 'for f in *.svg; do [ -f "$f" ] && mv -n -- "$f" Canvases/; done\n'
       + 'if [ -d images ]; then mkdir -p Notes/images; for f in images/*; do [ -e "$f" ] && mv -n -- "$f" Notes/images/; done; rmdir images 2>/dev/null; fi\n'
@@ -368,7 +374,8 @@ Item {
     for (var k = 0; k < filesOnDisk.length; k++) add(filesOnDisk[k], 0, true)
 
     // First run only (no index, no notes yet): bring over the old single-file store.
-    if (!parsed && list.length === 0) {
+    var firstUse = !parsed && list.length === 0
+    if (firstUse) {
       try {
         var legacy = JSON.parse(readFile(legacyPath))
         for (var j = 0; legacy && Array.isArray(legacy.tabs) && j < legacy.tabs.length; j++) {
@@ -378,6 +385,8 @@ Item {
         parsed = { current: legacy.current, settings: legacy.settings }
       } catch (e) {}
     }
+    // Someone new (nothing came over from the old store either) sees the tour on first open.
+    if (firstUse && list.length === 0) showTour()
     if (list.length === 0) list.push(makeTab(""))
     tabs = list
     current = Math.max(0, Math.min(list.length - 1, (parsed && parsed.current) | 0))
@@ -959,6 +968,10 @@ Item {
   function handleKey(event) {
     var ctrl = event.modifiers & Qt.ControlModifier
     var shift = event.modifiers & Qt.ShiftModifier
+    if (root.modal === "welcome" && (event.key === Qt.Key_Right || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+      root.tourNext(); event.accepted = true; return
+    }
+    if (root.modal === "welcome" && event.key === Qt.Key_Left) { root.tourStep = Math.max(0, root.tourStep - 1); event.accepted = true; return }
     if (event.key === Qt.Key_Escape) {
       if (root.modal !== "") root.modal = ""
       else if (root.settingsOpen || root.plusMenuOpen || root.paletteOpen) { root.settingsOpen = false; root.plusMenuOpen = false; root.paletteOpen = false }
@@ -1574,7 +1587,8 @@ Item {
 
             Text {
               textFormat: Text.PlainText
-              text: root.modal === "guide" ? strings.t("guide") : strings.t("notes")
+              text: root.modal === "welcome" ? strings.t("tour." + (root.tourStep + 1) + ".title")
+                  : root.modal === "guide" ? strings.t("guide") : strings.t("notes")
               color: root.fgColor
               font.family: root.fontFamily
               font.pixelSize: 14
@@ -1647,6 +1661,47 @@ Item {
                   font.pixelSize: 10
                 }
                 MouseArea { id: rowMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.openEntry(modelData) }
+              }
+            }
+
+            // Welcome tour: one short page per step, with dots, Back / Next and Skip.
+            Text {
+              visible: root.modal === "welcome"
+              width: parent.width
+              wrapMode: Text.Wrap
+              lineHeight: 1.25
+              textFormat: Text.PlainText
+              text: root.modal === "welcome" ? strings.t("tour." + (root.tourStep + 1) + ".text") : ""
+              color: root.fgColor
+              font.family: root.fontFamily
+              font.pixelSize: 12
+            }
+            Item {
+              visible: root.modal === "welcome"
+              width: parent.width
+              height: visible ? 30 : 0
+              Row {
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+                Repeater {
+                  model: root.tourSteps
+                  Rectangle {
+                    required property int index
+                    width: 6; height: 6; radius: 3
+                    color: index === root.tourStep ? Color.accent : root.tint(0.2)
+                  }
+                }
+              }
+              Row {
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                spacing: 4
+                TextButton { visible: root.tourStep < root.tourSteps - 1; label: strings.t("tour.skip"); onClicked: { root.modal = ""; root.focusMain() } }
+                TextButton { visible: root.tourStep > 0; label: strings.t("tour.back"); onClicked: root.tourStep-- }
+                TextButton {
+                  primary: true
+                  label: root.tourStep < root.tourSteps - 1 ? strings.t("tour.next") : strings.t("tour.done")
+                  onClicked: root.tourNext()
+                }
               }
             }
 
@@ -1800,6 +1855,7 @@ Item {
           }
 
           LinkRow { label: strings.t("guide"); onClicked: { root.settingsOpen = false; root.modal = "guide" } }
+          LinkRow { label: strings.t("tour"); onClicked: root.showTour() }
         }
       }
     }
@@ -1914,6 +1970,28 @@ Item {
       dragThreshold: 0
       onActiveChanged: if (active) edge.Window.window.startSystemResize(edge.edges)
     }
+  }
+
+  component TextButton: Rectangle {
+    id: tbtn
+    property string label
+    property bool primary: false
+    signal clicked()
+    width: tbtnText.implicitWidth + 20
+    height: 26
+    radius: Math.min(6, root.radius)
+    color: primary ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, tbtnMouse.containsMouse ? 0.3 : 0.2)
+                   : (tbtnMouse.containsMouse ? root.tint(0.08) : "transparent")
+    Text {
+      id: tbtnText
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: tbtn.label
+      color: tbtn.primary ? Color.accent : root.mutedColor
+      font.family: root.fontFamily
+      font.pixelSize: 12
+    }
+    MouseArea { id: tbtnMouse; anchors.fill: parent; hoverEnabled: true; onClicked: tbtn.clicked() }
   }
 
   component LinkRow: Rectangle {

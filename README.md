@@ -38,6 +38,8 @@ other windows on every workspace, and leaves the apps behind it clickable.
   days and pictures nothing uses any more, after asking once.
 - **Moves and resizes like any floating window.** Drag the notch at the top
   to move it, or drag any edge to resize. It reopens where you left it.
+- **A short tour on first use.** Five pages on tabs, the notch, pictures and
+  canvases; Settings › Welcome tour shows it again.
 - **Quiet save indicator.** The notch turns the accent colour when
   everything is on disk.
 
@@ -119,7 +121,7 @@ delete that folder.
 
 Settings: font size, background opacity, corner rounding, theme (Omarchy,
 dark or light), dot grid, new note, new canvas, notes list, clean up, open the
-notes folder, reset the window and guide.
+notes folder, reset the window, guide and welcome tour.
 
 You can also open a menu directly, for example to bind the notes list to a
 key:
@@ -127,6 +129,7 @@ key:
 ```sh
 omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"notes"}'
 omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"guide"}'
+omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"welcome"}' # the welcome tour
 omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"format"}'   # show the format bar
 ```
 
