@@ -25,6 +25,20 @@ other windows on every workspace, and leaves the apps behind it clickable.
   (or the picture button) puts a picture on a canvas; with the hand tool,
   drag it to move, drag its corner to resize, and Delete removes it. Each
   canvas is saved as an `.svg` you can open anywhere, pictures included.
+  There's also a see-through highlighter, a text tool (click, type, Enter),
+  and your own colour (type `#rrggbb` in the palette). Hold still at the end
+  of a stroke and a rough line, box or ellipse snaps clean. Ctrl+F zooms to
+  show everything; Ctrl+Shift+C copies the canvas as a picture, so Ctrl+V can
+  put it into a note.
+- **Checklists, reminders, links.** Ctrl+Enter makes the line a checklist item
+  or ticks it (a click on the box works too). Ctrl+R turns a line like
+  `call dentist @15:00` or `check oven in 25m` into an Omarchy reminder (they
+  don't survive a reboot). `[[Name]]` links to the note titled Name; Ctrl+click
+  opens it, making it if needed.
+- **Pictures with words.** Ctrl+Shift+O with the cursor beside a picture
+  reads its text (tesseract; set `OMARCHY_OCR_LANGS`, as for Omarchy's own OCR).
+- **History.** A copy of each note is kept at most every 5 minutes as you write;
+  Settings › History of this note puts one back.
 - **Omarchy, dark or light.** Follows your Omarchy theme by default; Settings
   can switch it to a fixed dark or light look.
 - **Saved as you type.** Each note is a Markdown file in
@@ -123,6 +137,13 @@ delete that folder.
 | Scroll / middle-drag | Move around a canvas (Ctrl+scroll or pinch zooms) |
 | Ctrl+V               | Paste text, or a picture (into a note or onto a canvas) |
 | Ctrl+F / Ctrl+H      | Find in the note / find and replace (Enter next, Shift+Enter previous) |
+| Ctrl+Enter           | Checklist item: make it, tick it, untick it |
+| Ctrl+R               | Reminder from the line (`@15:00`, `@3pm`, `in 25m`) |
+| Ctrl+Shift+O         | Read the text in the picture beside the cursor |
+| Ctrl+Shift+←/→       | Move the tab                              |
+| `[[Name]]`, Ctrl+click | Link to a note, open it                 |
+| Ctrl+F (canvas)      | Fit everything in view                    |
+| Ctrl+Shift+C (canvas) | Copy the canvas as a picture             |
 | Delete               | Remove the picture picked with the hand tool |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo                              |
 | Ctrl+B / Ctrl+I      | Bold / italic                             |
@@ -141,6 +162,7 @@ up, open the notes folder, reset the window, guide and welcome tour.
 theme (Omarchy, dark or light), and switches for:
 
 - Show icon in the bar
+- Word count
 - Dot grid
 - Narrow text column (at most 720px wide, centred)
 - Hide when clicking outside (a click anywhere else hides it, like Omarchy's popups)
@@ -162,6 +184,26 @@ made on first use. For example, in `~/.config/hypr/bindings.lua`:
 -- Selected text, or the clipboard, into the Inbox note
 o.bind("SUPER + SHIFT + Z", "Capture selection", [[omarchy-shell io.github.carlthegreatt.omanotes append "$(wl-paste --primary --no-newline)"]])
 o.bind("SUPER + ALT + Z", "Capture clipboard", [[omarchy-shell io.github.carlthegreatt.omanotes append "$(wl-paste --no-newline)"]])
+```
+
+**Screenshot to note.** A key that grabs a screen region and pastes it into the
+open note (or canvas):
+
+```lua
+o.bind("SUPER + CTRL + Z", "Screenshot to note", [[bash -c 'grim -g "$(slurp)" - | wl-copy --type image/png && omarchy-shell shell summon io.github.carlthegreatt.omanotes "{\"paste\":true}"']])
+```
+
+**Daily note.** `omarchy-shell shell summon io.github.carlthegreatt.omanotes
+'{"daily":true}'` opens the note titled with today's date (made if needed).
+
+**Omarchy menu.** In `~/.config/omarchy/extensions/omarchy-menu.jsonc`:
+
+```jsonc
+"notes": {"icon":"󰧮","label":"Notes"},
+"notes.open": {"icon":"󰧮","label":"Show notes","action":"omarchy-shell shell toggle io.github.carlthegreatt.omanotes '{}'"},
+"notes.new": {"icon":"","label":"New note","action":"omarchy-shell shell summon io.github.carlthegreatt.omanotes '{\"new\":true}'"},
+"notes.daily": {"icon":"","label":"Today's note","action":"omarchy-shell shell summon io.github.carlthegreatt.omanotes '{\"daily\":true}'"},
+"notes.list": {"icon":"","label":"All notes","action":"omarchy-shell shell summon io.github.carlthegreatt.omanotes '{\"modal\":\"notes\"}'"},
 ```
 
 You can also open a menu directly, for example to bind the notes list to a
@@ -187,6 +229,7 @@ omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"new":true}'      
 │   ├── Canvas.svg       one file per canvas tab ("Canvas 2.svg", …)
 │   └── images/          pictures on canvases
 ├── .scratchpad.json     tab order, window position and size, settings
+├── .history/            copies of each note, at most one per 5 minutes (kept 30 days)
 └── .trash/              closed tabs, as "<title> ~<date>.md" (or .svg)
 ```
 
@@ -207,6 +250,11 @@ rebuilt. Files from older versions, kept loose in the folder, are moved into
 - Undo can't bring back a picture that Clean up has already deleted.
 - Pasted pictures can be PNG, JPEG, GIF, WebP or BMP; an animated one keeps
   its first frame.
+- Renaming a note (its first line) doesn't update `[[links]]` to it.
+- The text tool makes new text boxes; to change one, delete it (hand tool,
+  Delete) and type it again.
+- Translations: English, Spanish, German, French, Portuguese and Filipino;
+  other languages show English.
 - Typing in the third of a second before a shutdown or shell restart may not
   be saved.
 - Pinning keeps the window above tiled windows; another floating window you

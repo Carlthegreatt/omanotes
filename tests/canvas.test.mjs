@@ -240,3 +240,18 @@ test('typed [[links]] come back whatever the writer escaped', () => {
   assert.equal(Names.linksToWiki('see \\[[Plans]] and *it*'), 'see [[Plans]] and *it*')
   assert.equal(Names.linksToWiki('[[Plain]]'), '[[Plain]]')
 })
+
+test('translations: every language has every key, with the same placeholders', () => {
+  const dir = new URL('../i18n/', import.meta.url)
+  const en = JSON.parse(fs.readFileSync(new URL('en.json', dir), 'utf8'))
+  const holders = (v) => JSON.stringify(v).match(/%\d/g)?.sort().join() ?? ''
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'en.json')) {
+    const tr = JSON.parse(fs.readFileSync(new URL(file, dir), 'utf8'))
+    assert.deepEqual(Object.keys(tr).sort(), Object.keys(en).sort(), file + ': same keys as en.json')
+    for (const k of Object.keys(en)) {
+      assert.equal(typeof tr[k], typeof en[k], `${file} ${k}: same kind (text or plural)`)
+      if (typeof en[k] === 'object') assert.ok(tr[k].other, `${file} ${k}: has "other"`)
+      assert.equal(holders(typeof tr[k] === 'object' ? tr[k].other : tr[k]), holders(typeof en[k] === 'object' ? en[k].other : en[k]), `${file} ${k}: placeholders`)
+    }
+  }
+})
