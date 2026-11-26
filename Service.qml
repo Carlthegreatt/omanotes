@@ -6,4 +6,5 @@ import QtQuick
 QtObject {
   property bool open: false      // the notes window is showing
   property bool problem: false   // a save failed, or a note changed elsewhere is waiting for a choice
+  property bool showIcon: true   // Preferences › Show icon in the bar
 }

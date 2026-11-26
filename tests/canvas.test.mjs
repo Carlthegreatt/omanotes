@@ -139,3 +139,9 @@ test('find: every match, ignoring case, query taken literally', () => {
   assert.deepEqual(Names.findAll('abc', ''), [])
   assert.deepEqual(Names.findAll('Straße STRASSE', 'straße'), [0])       // same length as typed
 })
+
+test('captured or old plain text stays literal: entities, indentation', () => {
+  assert.equal(Names.plainToMarkdown('x &copy; <b>'), 'x \\&copy; \\<b\\>\n')
+  assert.equal(Names.plainToMarkdown('    code-like'), '&nbsp;&nbsp;&nbsp;&nbsp;code\\-like\n')
+  assert.equal(Names.plainToMarkdown('a\n\nb'), 'a\n\n&nbsp;\n\nb\n')
+})

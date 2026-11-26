@@ -8,7 +8,10 @@ function escapeHtml(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "
 // characters Markdown would treat as formatting are escaped.
 function plainToMarkdown(text) {
   return String(text || "").split("\n").map(function(line) {
-    return line.trim() === "" ? "&nbsp;" : line.replace(/([\\`*_{}\[\]<>()#+\-.!|~])/g, "\\$1")
+    if (line.trim() === "") return "&nbsp;"
+    // Leading spaces would make an indented code block: keep them as non-breaking spaces.
+    var indent = line.match(/^[ \t]*/)[0].replace(/\t/g, "    ")
+    return indent.replace(/ /g, "&nbsp;") + line.slice(line.match(/^[ \t]*/)[0].length).replace(/([\\`*_{}\[\]<>()#+\-.!|~&])/g, "\\$1")
   }).join("\n\n").replace(/(\n\n&nbsp;)+$/, "") + "\n"
 }
 

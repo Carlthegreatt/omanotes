@@ -41,7 +41,7 @@ Item {
 
   // x/y < 0 means "centre on the screen".
   readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, dots: true, toolbar: false, theme: "auto", x: -1, y: -1, w: 760, h: 480,
-                                      hideOnBlur: false, newOnOpen: false, narrow: false, confirmClose: true, autoClean: false, lastClean: 0 })
+                                      hideOnBlur: false, newOnOpen: false, narrow: false, confirmClose: true, autoClean: false, lastClean: 0, barIcon: true })
   readonly property int minW: 360
   readonly property int pad: 28     // one inset for tabs, text and the dot grid, on every side
   readonly property int minH: 220
@@ -90,10 +90,12 @@ Item {
     service = svc
     svc.open = opened
     svc.problem = needsAttention
+    svc.showIcon = settings.barIcon
   }
   onOpenedChanged: publish()
   onNeedsAttentionChanged: publish()
   onServiceChanged: publish()
+  onSettingsChanged: publish()
   property int confirmCloseIndex: -1
   property bool editorDirty: false  // the editor changed since its text was last copied into the tab
   property bool loadingText: false  // set while showCurrent() fills the editor
@@ -118,6 +120,12 @@ Item {
   // ---- Shell contract ----------------------------------------------------
   // Payload may name a modal to show: omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"guide"}'.
   function open(payloadJson) {
+    // With "hide when clicking outside", a click on the bar icon first clears the
+    // grab (hiding the window), then its toggle arrives: keep it hidden.
+    if (Date.now() - hiddenByClickAt < 500 && String(payloadJson || "{}").trim() === "{}") {
+      Qt.callLater(dismiss)   // tells the shell it's closed again, so the next toggle works
+      return
+    }
     opened = true
     try {
       var payload = JSON.parse(payloadJson || "{}")
@@ -157,9 +165,10 @@ Item {
     onCleared: {
       // Hyprland ends the grab itself; bind it again for the next opening.
       outsideClick.active = Qt.binding(function() { return root.settings.hideOnBlur && root.opened && root.mapped && !root.pickerOpen })
-      if (root.opened) root.dismiss()
+      if (root.opened) { root.hiddenByClickAt = Date.now(); root.dismiss() }
     }
   }
+  property real hiddenByClickAt: 0
 
   // If hyprctl can't run, open anyway (centred) instead of never showing.
   Timer { id: mapFallback; interval: 500; onTriggered: if (root.opened && !root.mapped) root.mapped = true }
@@ -2364,6 +2373,7 @@ Item {
               onIncrease: root.setSetting("theme", order[(order.indexOf(root.theme) + 1) % 3])
             }
             Rectangle { visible: root.settingsTab === "prefs"; width: parent.width; height: 1; color: root.tint(0.08) }
+            ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.barIcon"); key: "barIcon" }
             ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("dots"); key: "dots" }
             ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.narrow"); key: "narrow" }
             ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.hideOnBlur"); key: "hideOnBlur" }

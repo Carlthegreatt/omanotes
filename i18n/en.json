@@ -109,5 +109,6 @@
   "find.none": "No results",
   "find.replace": "Replace",
   "find.all": "All",
-  "guide.find": "Find in this note / find and replace (Enter: next, Shift+Enter: previous)"
+  "guide.find": "Find in this note / find and replace (Enter: next, Shift+Enter: previous)",
+  "pref.barIcon": "Show icon in the bar"
 }

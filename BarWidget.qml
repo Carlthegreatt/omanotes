@@ -24,7 +24,9 @@ BarWidget {
   }
   readonly property bool problem: !!root.service && root.service.problem
 
-  implicitWidth: button.implicitWidth
+  // Preferences › Show icon in the bar: hidden, it takes no room in the bar.
+  visible: !root.service || root.service.showIcon
+  implicitWidth: visible ? button.implicitWidth : 0
   implicitHeight: button.implicitHeight
 
   BarIconButton {

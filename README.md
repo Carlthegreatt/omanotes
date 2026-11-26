@@ -41,7 +41,22 @@ other windows on every workspace, and leaves the apps behind it clickable.
 - **A short tour on first use.** Five pages on tabs, the notch, pictures and
   canvases; Settings › Welcome tour shows it again.
 - **Quiet save indicator.** The notch turns the accent colour when
-  everything is on disk.
+  everything is on disk. A save that fails (a full disk, a folder without
+  permission) stays on screen and is tried again every few seconds.
+- **Safe with other apps.** If a note is changed in another app while it's
+  open, a tab with nothing unsaved just takes the new version. One with
+  unsaved edits shows **Use theirs / Keep mine**; the version you don't keep
+  goes to `.trash`, and your unsaved version is copied there the moment the
+  clash is noticed, so nothing is lost even if you never choose.
+- **Find and replace.** Ctrl+F finds in the open note (Enter for the next
+  match, Shift+Enter for the previous one); Ctrl+H adds a replace field.
+- **Bar icon.** Click shows or hides the notes, middle-click opens the notes
+  list, right-click starts a new note. It takes the warning colour when a save
+  failed or a note is waiting for a choice. Preferences › Show icon in the bar
+  turns it off. Place it with `omarchy bar put io.github.carlthegreatt.omanotes`.
+- **Capture from anywhere.** `omarchy-shell io.github.carlthegreatt.omanotes
+  append "text"` adds the text, with the time, to an Inbox note without
+  opening the window (see below).
 
 ## Install
 
@@ -107,6 +122,7 @@ delete that folder.
 | Ctrl+= / − / 0       | Text size bigger / smaller / reset (zoom on a canvas) |
 | Scroll / middle-drag | Move around a canvas (Ctrl+scroll or pinch zooms) |
 | Ctrl+V               | Paste text, or a picture (into a note or onto a canvas) |
+| Ctrl+F / Ctrl+H      | Find in the note / find and replace (Enter next, Shift+Enter previous) |
 | Delete               | Remove the picture picked with the hand tool |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo                              |
 | Ctrl+B / Ctrl+I      | Bold / italic                             |
@@ -124,6 +140,7 @@ up, open the notes folder, reset the window, guide and welcome tour.
 **Preferences**: the shortcut, font size, background opacity, corner rounding,
 theme (Omarchy, dark or light), and switches for:
 
+- Show icon in the bar
 - Dot grid
 - Narrow text column (at most 720px wide, centred)
 - Hide when clicking outside (a click anywhere else hides it, like Omarchy's popups)
@@ -137,6 +154,16 @@ binding already uses, backs up `~/.config/hypr/bindings.lua`, changes only the
 Omanotes line, reloads Hyprland, and puts the file back if Hyprland reports a
 new config error.
 
+**Capture from scripts and keys.** The text arrives as plain text (anything
+that looks like formatting or HTML is kept as typed) in a note titled Inbox,
+made on first use. For example, in `~/.config/hypr/bindings.lua`:
+
+```lua
+-- Selected text, or the clipboard, into the Inbox note
+o.bind("SUPER + SHIFT + Z", "Capture selection", [[omarchy-shell io.github.carlthegreatt.omanotes append "$(wl-paste --primary --no-newline)"]])
+o.bind("SUPER + ALT + Z", "Capture clipboard", [[omarchy-shell io.github.carlthegreatt.omanotes append "$(wl-paste --no-newline)"]])
+```
+
 You can also open a menu directly, for example to bind the notes list to a
 key:
 
@@ -146,6 +173,7 @@ omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"guide"}'
 omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"welcome"}' # the welcome tour
 omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"preferences"}' # or "settings"
 omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"modal":"format"}'   # show the format bar
+omarchy-shell shell summon io.github.carlthegreatt.omanotes '{"new":true}'        # open on an empty note
 ```
 
 ## Files
