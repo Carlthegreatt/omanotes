@@ -21,12 +21,15 @@ function pad() {
   const src = read('Notes.qml')
   let block = src.slice(src.indexOf('  // ---- Drawing ----'), src.indexOf('  Component.onCompleted: {\n    var sample'))
   block = block.replace(/^  (?:readonly )?property (?:var|string|int|bool|real) (\w+): (.*)$/gm, 'var $1 = $2')
+  // QML objects (Timer { … }, Process { … }) at the section's top level aren't JavaScript: drop them.
+  block = block.replace(/^  [A-Z]\w* \{[\s\S]*?^  \}$/gm, '')
   const stubs = `
     var Color = { accent: "${colors.accent}" }, root = { fgColor: "${colors.ink}", bgColor: "${colors.bg}" }
     var tabs = [{ file: "Canvas.svg", text: "", dirty: false }], current = 0, confirmCloseIndex = -1
     function scheduleSave() {}
     function isDraw() { return true }
-    var live = { requestPaint() {} }, pad = { width: 400, height: 300, forceActiveFocus() {} }`
+    var live = { requestPaint() {} }, pad = { width: 400, height: 300, forceActiveFocus() {} }
+    var snapTimer = { restart() {}, stop() {} }, padMouse = { pressed: false }, textInput = { text: '' }`
   return new Function('Ink', stubs + block + `
     return { get strokes() { return strokes }, get undo() { return undoStack }, get redo() { return redoStack },
       get sel() { return selectedImage }, get view() { return [viewScale, panX, panY] }, tabs,
@@ -38,7 +41,7 @@ function pad() {
 test('strokes: draw, dot, save and reload', () => {
   const c = pad()
   c.penDown(10, 10); c.penMove(20, 20); c.penMove(20.5, 20.2); c.penMove(30, 25); c.penUp()
-  assert.equal(c.strokes[0].pts.length, 8) // the tiny move is skipped
+  assert.deepEqual(c.strokes[0].pts, [10, 10, 20, 20, 30, 25]) // the tiny move is skipped; simplified on release
   c.penDown(100, 100); c.penUp()
   assert.equal(c.strokes.length, 2)
   assert.deepEqual(c.parseSvg(c.tabs[0].text), c.strokes)

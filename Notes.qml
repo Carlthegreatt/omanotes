@@ -1076,27 +1076,56 @@ Item {
     paletteOpen = false
     selectedImage = -1
     if (drawTool === "eraser") { eraseAt(x, y); return }
-    if (drawTool !== "pen") return
+    if (drawTool !== "pen" && drawTool !== "marker") return
     x = Math.round(x * 10) / 10; y = Math.round(y * 10) / 10
     liveStroke = { c: drawColor, w: drawWidth, pts: [x, y, x, y] } // a tap leaves a dot
-    if (pressure !== undefined) liveStroke.pr = [Math.round(pressure * 100) / 100, Math.round(pressure * 100) / 100]
+    if (drawTool === "marker") { liveStroke.w = Ink.highlightWidth; liveStroke.hl = true }
+    else if (pressure !== undefined) liveStroke.pr = [Math.round(pressure * 100) / 100, Math.round(pressure * 100) / 100]
+    snapTimer.restart()
     live.requestPaint()
+  }
+
+  // Hold still at the end of a stroke and a rough line, box or ellipse snaps clean.
+  Timer {
+    id: snapTimer
+    interval: 550
+    onTriggered: {
+      var s = root.liveStroke
+      if (!s || s.snapped || !padMouse.pressed) return
+      var shape = Ink.recognize(s.pts)
+      if (!shape) return
+      s.pts = shape
+      delete s.pr
+      s.snapped = true
+      live.requestPaint()
+    }
   }
 
   function penMove(x, y, pressure) {
     if (drawTool === "eraser") { eraseAt(x, y); return }
-    if (!liveStroke) return
+    if (!liveStroke || liveStroke.snapped) return
     var p = liveStroke.pts
     if (Math.abs(x - p[p.length - 2]) + Math.abs(y - p[p.length - 1]) < 1.5 / viewScale) return
     p.push(Math.round(x * 10) / 10, Math.round(y * 10) / 10)
     if (liveStroke.pr) liveStroke.pr.push(Math.round((pressure === undefined ? 1 : pressure) * 100) / 100)
+    snapTimer.restart()
     live.requestPaint()
   }
 
   function penUp() {
     if (!gestureStart) return
     // The live copy stays on screen until the pad has painted the stroke.
-    if (liveStroke) { pushUndo(strokes); setStrokes(strokes.concat([liveStroke])) }
+    if (liveStroke) {
+      snapTimer.stop()
+      if (liveStroke.snapped) delete liveStroke.snapped
+      else if (!liveStroke.pr) {
+        // Fewer points for the same line: smaller files, same look. (A pen's
+        // pressure changes along the line, so those points all stay.)
+        liveStroke.pts = Ink.simplify(liveStroke.pts, undefined, 0.35).pts
+      }
+      pushUndo(strokes)
+      setStrokes(strokes.concat([liveStroke]))
+    }
     else if (gestureStart && strokes !== gestureStart) pushUndo(gestureStart)
     gestureStart = null
   }
@@ -1110,6 +1139,12 @@ Item {
   function imageUrl(src) { return "file://" + drawDir + "/" + src }
 
   function paintStroke(ctx, s) {
+    if (typeof s.txt === "string") {
+      ctx.fillStyle = strokeColor(s)
+      ctx.font = s.size + "px monospace"
+      ctx.fillText(s.txt, s.x, s.y + s.size)
+      return
+    }
     if (s.img) {
       // Canvas draws a picture only once it's loaded; onImageLoaded repaints.
       if (inkCanvas.isImageLoaded(imageUrl(s.img))) ctx.drawImage(imageUrl(s.img), s.x, s.y, s.w, s.h)
@@ -1188,8 +1223,30 @@ Item {
     var wx = (x - panX) / viewScale, wy = (y - panY) / viewScale
     if (button === Qt.RightButton) setSetting("toolbar", true)
     else if (button === Qt.MiddleButton || (drawTool === "hand" && !handDown(wx, wy))) { panning = true; lastX = x; lastY = y }
+    else if (drawTool === "text") startText(wx, wy)
     else if (drawTool !== "hand") penDown(wx, wy, pressure)
   }
+
+  // The text tool: a click starts a text box there; Enter or a click elsewhere
+  // puts it on the canvas, Esc drops it. The hand tool moves and resizes it.
+  property var textDraft: null        // { x, y } in canvas units while typing
+  function startText(x, y) {
+    commitText()
+    paletteOpen = false
+    selectedImage = -1
+    textDraft = { x: Math.round(x), y: Math.round(y - 10) }
+    textInput.text = ""
+    Qt.callLater(function() { textInput.forceActiveFocus() })
+  }
+  function commitText() {
+    if (!textDraft) return
+    var t = textInput.text.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 1000), at = textDraft
+    textDraft = null
+    if (!t) return
+    pushUndo(strokes)
+    setStrokes(strokes.concat([{ txt: t, x: at.x, y: at.y, size: 20, c: drawColor }]))
+  }
+  function cancelText() { textDraft = null; focusMain() }
   function padMove(x, y, leftDown, pressure) {
     if (panning) { panBy(x - lastX, y - lastY); lastX = x; lastY = y }
     else if (grab) handMove((x - panX) / viewScale, (y - panY) / viewScale)
@@ -1201,9 +1258,37 @@ Item {
     else if (button === Qt.LeftButton) penUp()
   }
 
+  // Ctrl+F on a canvas: zoom and move so everything on it shows.
+  function fitAll() { var v = Ink.fitView(Ink.bounds(strokes), pad.width, pad.height, minZoom, maxZoom); setView(v.s, v.x, v.y) }
+
+  // Ctrl+Shift+C on a canvas: the canvas as a PNG on the clipboard, to paste in
+  // a note (Ctrl+V there puts it in as a picture) or anywhere else.
+  property var copyTab: null
+  function copyCanvasImage() {
+    if (!drawing || !strokes.length) { showNotice(strings.t("copy.empty")); return }
+    copyTab = tabs[current]
+    save()
+    copyWait.start()
+  }
+  Timer {
+    id: copyWait
+    interval: 100
+    repeat: true
+    onTriggered: if (root.pendingWrites === 0 && !saveTimer.running) {
+      stop()
+      if (!root.copyTab) return
+      copyProc.command = ["sh", "-c", 'rsvg-convert "$1" | wl-copy --type image/png', "sh", root.pathOf(root.copyTab.file)]
+      copyProc.running = true
+    }
+  }
+  Process {
+    id: copyProc
+    onExited: function(code) { root.showNotice(code === 0 ? strings.t("copy.done") : strings.t("copy.failed")) }
+  }
+
   function deleteSelectedImage() {
     var s = strokes[selectedImage]
-    if (!s || !s.img) return
+    if (!s || (!s.img && typeof s.txt !== "string")) return
     var next = strokes.slice()
     next.splice(selectedImage, 1)
     pushUndo(strokes)
@@ -1284,7 +1369,10 @@ Item {
         rows.sort(function(a, b) { return b.time - a.time })
         var out = []
         // Open tabs first, in tab order; then other notes in the folder; then closed ones, newest first.
-        var searchText = function(name, file, text) { return (name + "\n" + (/\.svg$/i.test(file) ? "" : String(text).slice(0, 20000))).toLowerCase() }
+        var searchText = function(name, file, text) {
+          var body = /\.svg$/i.test(file) ? Ink.parseSvg(text).filter(function(t) { return typeof t.txt === "string" }).map(function(t) { return t.txt }).join("\n") : String(text)
+          return (name + "\n" + body.slice(0, 20000)).toLowerCase()
+        }
         for (var i = 0; i < root.tabs.length; i++)
           out.push({ name: root.title(i), path: "", trashed: false, tabIndex: i, search: searchText(root.title(i), root.tabs[i].file, root.tabs[i].text) })
         for (var pass = 0; pass < 2; pass++) {
@@ -1295,7 +1383,7 @@ Item {
             var path = rows[k].dir + "/" + rows[k].file
             // Show the note's first line; older notes were saved under generated names.
             // (not named `text`: a var is hoisted and would hide the collector's text above)
-            var svg = /\.svg$/i.test(path), body = svg ? "" : root.readFile(path)
+            var svg = /\.svg$/i.test(path), body = root.readFile(path)
             var name = svg ? rows[k].file.replace(/( ~\d{8}-\d{6})?\.svg$/i, "") : root.baseName(Names.markdownFirstLine(body))
             out.push({ name: name, path: path, trashed: trashed, tabIndex: -1, search: searchText(name, path, body) })
           }
@@ -1446,6 +1534,8 @@ Item {
     } else if (ctrl && shift && event.key === Qt.Key_T) root.reopenTab()
     else if (ctrl && event.key === Qt.Key_D) root.toggleKind()
     else if (ctrl && event.key === Qt.Key_F && !root.drawing) root.openFind(false)
+    else if (ctrl && event.key === Qt.Key_F && root.drawing) root.fitAll()
+    else if (ctrl && shift && event.key === Qt.Key_C && root.drawing) root.copyCanvasImage()
     else if (ctrl && shift && event.key === Qt.Key_Left) root.moveTab(-1)
     else if (ctrl && shift && event.key === Qt.Key_Right) root.moveTab(1)
     else if (ctrl && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !root.drawing) root.toggleChecklist()
@@ -1554,7 +1644,7 @@ Item {
   // ---- Guide (F1) ---------------------------------------------------------
   readonly property var guideRows: [
     [root.shortcutLabel || "Super+Z", "guide.toggle"], ["Esc", "guide.hide"],
-    ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"], ["Ctrl+F / Ctrl+H", "guide.find"], ["Ctrl+Enter", "guide.check"], ["Ctrl+R", "guide.remind"], ["Ctrl+Shift+O", "guide.ocr"], ["[[Name]]", "guide.link"], ["Ctrl+Shift+←/→", "guide.moveTab"], ["Ctrl+D", "guide.draw"], ["guide.panKey", "guide.pan"],
+    ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"], ["Ctrl+F / Ctrl+H", "guide.find"], ["Ctrl+Enter", "guide.check"], ["Ctrl+R", "guide.remind"], ["Ctrl+Shift+O", "guide.ocr"], ["[[Name]]", "guide.link"], ["Ctrl+Shift+←/→", "guide.moveTab"], ["guide.canvasKeys", "guide.canvas"], ["Ctrl+D", "guide.draw"], ["guide.panKey", "guide.pan"],
     ["Ctrl+Tab", "guide.next"], ["Ctrl+1–9", "guide.jump"], ["Ctrl+O", "guide.notes"],
     ["Ctrl+= / − / 0", "guide.zoom"], ["Ctrl+S", "guide.save"], ["Ctrl+,", "guide.settings"], ["F1", "guide.guide"],
     ["Ctrl+Z / Ctrl+Shift+Z", "guide.undo"], ["Ctrl+B / Ctrl+I", "guide.boldItalic"], ["guide.ctrlClickKey", "guide.ctrlClick"],
@@ -1811,6 +1901,7 @@ Item {
         IconButton {
           id: plusButton
           glyph: "+"
+          label: strings.t("a11y.newTab")
           onRightClicked: { root.settingsOpen = false; root.plusMenuOpen = !root.plusMenuOpen }
           onClicked: { root.newTab(); root.focusMain() }
         }
@@ -1894,9 +1985,9 @@ Item {
             Row {
               id: findButtons
               anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-              IconButton { glyph: "‹"; onClicked: root.runFind(-1) }
-              IconButton { glyph: "›"; onClicked: root.runFind(1) }
-              IconButton { glyph: "×"; onClicked: root.closeFind() }
+              IconButton { label: strings.t("a11y.previous"); glyph: "‹"; onClicked: root.runFind(-1) }
+              IconButton { label: strings.t("a11y.next"); glyph: "›"; onClicked: root.runFind(1) }
+              IconButton { label: strings.t("a11y.closeFind"); glyph: "×"; onClicked: root.closeFind() }
             }
           }
 
@@ -2052,15 +2143,19 @@ Item {
             ctx.lineCap = "round"; ctx.lineJoin = "round"
             paintedS = root.viewScale; paintedX = root.panX; paintedY = root.panY
             ctx.translate(paintedX, paintedY); ctx.scale(paintedS, paintedS)
-            for (var i = 0; i < list.length; i++) root.paintStroke(ctx, list[i])
+            for (var i = 0; i < list.length; i++) {
+              ctx.globalAlpha = list[i].hl ? Ink.highlightOpacity : 1
+              root.paintStroke(ctx, list[i])
+            }
+            ctx.globalAlpha = 1
             var sel = list[root.selectedImage]
-            if (sel && sel.img) {
-              var px = 1 / paintedS
+            if (sel && (sel.img || typeof sel.txt === "string")) {
+              var px = 1 / paintedS, box = Ink.itemBox(sel)
               ctx.strokeStyle = Color.accent
               ctx.lineWidth = 1.5 * px
-              ctx.strokeRect(sel.x, sel.y, sel.w, sel.h)
+              ctx.strokeRect(box.x, box.y, box.w, box.h)
               ctx.fillStyle = Color.accent
-              ctx.fillRect(sel.x + sel.w - 5 * px, sel.y + sel.h - 5 * px, 10 * px, 10 * px) // resize handle
+              ctx.fillRect(box.x + box.w - 5 * px, box.y + box.h - 5 * px, 10 * px, 10 * px) // resize handle
             }
           }
           onImageLoaded: requestPaint()
@@ -2075,14 +2170,17 @@ Item {
             ctx.reset()
             ctx.lineCap = "round"; ctx.lineJoin = "round"
             ctx.translate(root.panX, root.panY); ctx.scale(root.viewScale, root.viewScale)
-            if (root.liveStroke) root.paintStroke(ctx, root.liveStroke)
+            if (root.liveStroke) {
+              ctx.globalAlpha = root.liveStroke.hl ? Ink.highlightOpacity : 1
+              root.paintStroke(ctx, root.liveStroke)
+            }
           }
         }
         MouseArea {
           id: padMouse
           anchors.fill: parent
           acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-          cursorShape: root.panning ? Qt.ClosedHandCursor : root.drawTool === "hand" ? Qt.OpenHandCursor : Qt.CrossCursor
+          cursorShape: root.panning ? Qt.ClosedHandCursor : root.drawTool === "hand" ? Qt.OpenHandCursor : root.drawTool === "text" ? Qt.IBeamCursor : Qt.CrossCursor
           // Pen pressure while a stylus touches; undefined for a mouse.
           readonly property var pressure: stylus.active ? stylus.point.pressure : undefined
           onPressed: function(m) { root.padPress(m.x, m.y, m.button, pressure) }
@@ -2094,6 +2192,23 @@ Item {
             else root.panBy(w.angleDelta.x / 2, w.angleDelta.y / 2)
           }
         }
+        TextInput {
+          id: textInput
+          visible: !!root.textDraft
+          x: root.textDraft ? root.panX + root.textDraft.x * root.viewScale : 0
+          y: root.textDraft ? root.panY + root.textDraft.y * root.viewScale : 0
+          width: Math.max(80, contentWidth + 20)
+          color: root.strokeColor({ c: root.drawColor })
+          selectionColor: Color.accent
+          font.family: "monospace"
+          font.pixelSize: Math.max(6, 20 * root.viewScale)
+          maximumLength: 1000
+          cursorDelegate: Rectangle { width: 2; color: Color.accent }
+          onAccepted: { root.commitText(); root.focusMain() }
+          onActiveFocusChanged: if (!activeFocus && root.textDraft) root.commitText()
+          Keys.onEscapePressed: root.cancelText()
+        }
+
         // Only reads a pen's pressure (a passive grab), so its input still reaches padMouse.
         PointHandler { id: stylus; acceptedDevices: PointerDevice.Stylus; target: null }
         PinchHandler {
@@ -2136,7 +2251,9 @@ Item {
         // laid-out row, so nothing depends on itself.
         readonly property real avail: card.width - 2 * root.pad - 12
         readonly property bool showClipboard: !root.drawing && avail >= 438   // 12 buttons, 4 dividers, size label
-        readonly property bool compact: root.drawing ? avail < 452 : !showClipboard && avail < 339   // drawing: 13 buttons, zoom label, 5 dividers
+        readonly property bool compact: root.drawing ? avail < 590 : !showClipboard && avail < 339   // drawing: 16 buttons, zoom label, 5 dividers
+        readonly property bool narrow: root.drawing && avail < 500    // canvas: zoom -/+, copy and redo go (keys still work)
+        readonly property bool tiny: root.drawing && avail < 380      // canvas: image, clear and the zoom label go too
         anchors { bottom: parent.bottom; bottomMargin: 12; horizontalCenter: parent.horizontalCenter }
         width: formatRow.width + 12
         height: formatRow.height + 8
@@ -2150,30 +2267,35 @@ Item {
           anchors.centerIn: parent
           spacing: 2
 
-            FmtButton { glyph: "󰕌"; enabled: root.drawing ? root.undoStack.length > 0 : editor.canUndo; onClicked: if (root.drawing) root.undoDraw(); else { editor.undo(); root.markEdited() } }
-            FmtButton { glyph: "󰑎"; enabled: root.drawing ? root.redoStack.length > 0 : editor.canRedo; onClicked: if (root.drawing) root.redoDraw(); else { editor.redo(); root.markEdited() } }
+            FmtButton { label: strings.t("a11y.undo"); glyph: "󰕌"; enabled: root.drawing ? root.undoStack.length > 0 : editor.canUndo; onClicked: if (root.drawing) root.undoDraw(); else { editor.undo(); root.markEdited() } }
+            FmtButton { label: strings.t("a11y.redo"); visible: !formatBar.narrow; glyph: "󰑎"; enabled: root.drawing ? root.redoStack.length > 0 : editor.canRedo; onClicked: if (root.drawing) root.redoDraw(); else { editor.redo(); root.markEdited() } }
             FmtSeparator {}
             // Drawing tabs: pen, eraser, colour (ink or accent), pen size, clear.
-            FmtButton { visible: root.drawing; glyph: "󰏫"; active: root.drawTool === "pen"; onClicked: root.drawTool = "pen" }
-            FmtButton { visible: root.drawing; glyph: "󰇾"; active: root.drawTool === "eraser"; onClicked: root.drawTool = "eraser" }
-            FmtButton { visible: root.drawing; glyph: "󰆾"; active: root.drawTool === "hand"; onClicked: root.drawTool = "hand" }
+            FmtButton { label: strings.t("a11y.pen"); visible: root.drawing; glyph: "󰏫"; active: root.drawTool === "pen"; onClicked: root.drawTool = "pen" }
+            FmtButton { visible: root.drawing; glyph: "󰙒"; label: strings.t("a11y.marker"); active: root.drawTool === "marker"; onClicked: root.drawTool = "marker" }
+            FmtButton { visible: root.drawing; glyph: "󰊄"; label: strings.t("a11y.text"); active: root.drawTool === "text"; onClicked: root.drawTool = "text" }
+            FmtButton { label: strings.t("a11y.eraser"); visible: root.drawing; glyph: "󰇾"; active: root.drawTool === "eraser"; onClicked: root.drawTool = "eraser" }
+            FmtButton { label: strings.t("a11y.hand"); visible: root.drawing; glyph: "󰆾"; active: root.drawTool === "hand"; onClicked: root.drawTool = "hand" }
             FmtSeparator { visible: root.drawing }
             FmtButton {
               visible: root.drawing
               active: root.paletteOpen
               onClicked: root.paletteOpen = !root.paletteOpen
               Rectangle { anchors.centerIn: parent; width: 14; height: 14; radius: 7; color: root.strokeColor({ c: root.drawColor }); border.width: 1; border.color: root.tint(0.25) }
+              label: strings.t("a11y.colour")
             }
             FmtButton {
               visible: root.drawing
+              label: strings.t("a11y.size")
               onClicked: { root.drawWidth = root.drawWidth === 3 ? 6 : root.drawWidth === 6 ? 12 : 3; root.drawTool = "pen" }
               Rectangle { anchors.centerIn: parent; width: root.drawWidth + 2; height: width; radius: width / 2; color: root.mutedColor }
             }
             FmtSeparator { visible: root.drawing }
-            FmtButton { visible: root.drawing; glyph: "−"; enabled: root.viewScale > root.minZoom; onClicked: root.zoomStep(-1) }
+            FmtButton { label: strings.t("a11y.zoomOut"); visible: root.drawing && !formatBar.narrow; glyph: "−"; enabled: root.viewScale > root.minZoom; onClicked: root.zoomStep(-1) }
             FmtButton {
-              visible: root.drawing
+              visible: root.drawing && !formatBar.tiny
               width: formatBar.compact ? 38 : 44
+              label: strings.t("a11y.zoomReset")
               onClicked: root.resetView()
               Text {
                 anchors.centerIn: parent
@@ -2184,21 +2306,22 @@ Item {
                 font.pixelSize: 11
               }
             }
-            FmtButton { visible: root.drawing; glyph: "+"; enabled: root.viewScale < root.maxZoom; onClicked: root.zoomStep(1) }
+            FmtButton { label: strings.t("a11y.zoomIn"); visible: root.drawing && !formatBar.narrow; glyph: "+"; enabled: root.viewScale < root.maxZoom; onClicked: root.zoomStep(1) }
             FmtSeparator { visible: root.drawing }
-            FmtButton { visible: root.drawing; glyph: "󰧧"; enabled: root.strokes.length > 0; onClicked: root.clearDrawing() }
-            FmtButton { visible: !root.drawing; glyph: "B"; bold: true; active: editor.cursorSelection.font.bold; onClicked: root.toggleFont("bold") }
-            FmtButton { visible: !root.drawing; glyph: "I"; italic: true; active: editor.cursorSelection.font.italic; onClicked: root.toggleFont("italic") }
-            FmtButton { visible: !root.drawing; glyph: "S"; strike: true; active: editor.cursorSelection.font.strikeout; onClicked: root.toggleFont("strikeout") }
-            FmtButton { visible: !root.drawing; glyph: "󰇾"; onClicked: root.clearFormatting() }
+            FmtButton { visible: root.drawing && !formatBar.narrow; glyph: "󰆏"; label: strings.t("a11y.copyImage"); enabled: root.strokes.length > 0; onClicked: root.copyCanvasImage() }
+            FmtButton { label: strings.t("a11y.clear"); visible: root.drawing && !formatBar.tiny; glyph: "󰧧"; enabled: root.strokes.length > 0; onClicked: root.clearDrawing() }
+            FmtButton { label: strings.t("a11y.bold"); visible: !root.drawing; glyph: "B"; bold: true; active: editor.cursorSelection.font.bold; onClicked: root.toggleFont("bold") }
+            FmtButton { label: strings.t("a11y.italic"); visible: !root.drawing; glyph: "I"; italic: true; active: editor.cursorSelection.font.italic; onClicked: root.toggleFont("italic") }
+            FmtButton { label: strings.t("a11y.strike"); visible: !root.drawing; glyph: "S"; strike: true; active: editor.cursorSelection.font.strikeout; onClicked: root.toggleFont("strikeout") }
+            FmtButton { label: strings.t("a11y.clearFormat"); visible: !root.drawing; glyph: "󰇾"; onClicked: root.clearFormatting() }
             FmtSeparator { visible: formatBar.showClipboard }
-            FmtButton { glyph: ""; visible: formatBar.showClipboard; enabled: editor.selectedText !== ""; onClicked: { editor.cut(); root.markEdited() } }
-            FmtButton { glyph: ""; visible: formatBar.showClipboard; enabled: editor.selectedText !== ""; onClicked: editor.copy() }
-            FmtButton { glyph: ""; visible: formatBar.showClipboard; onClicked: root.pasteClipboard() }
+            FmtButton { label: strings.t("a11y.cut"); glyph: ""; visible: formatBar.showClipboard; enabled: editor.selectedText !== ""; onClicked: { editor.cut(); root.markEdited() } }
+            FmtButton { label: strings.t("a11y.copy"); glyph: ""; visible: formatBar.showClipboard; enabled: editor.selectedText !== ""; onClicked: editor.copy() }
+            FmtButton { label: strings.t("a11y.paste"); glyph: ""; visible: formatBar.showClipboard; onClicked: root.pasteClipboard() }
             FmtSeparator {}
-            FmtButton { glyph: ""; onClicked: root.pickImage() }
+            FmtButton { label: strings.t("a11y.image"); glyph: ""; onClicked: root.pickImage() }
             FmtSeparator { visible: !root.drawing }
-            FmtButton { visible: !root.drawing; glyph: "−"; onClicked: root.sizeStep(-1) }
+            FmtButton { label: strings.t("a11y.smaller"); visible: !root.drawing; glyph: "−"; onClicked: root.sizeStep(-1) }
             Text {
               visible: !root.drawing
               width: root.cursorImageWidth >= 0 ? 44 : formatBar.compact ? 26 : 34
@@ -2211,7 +2334,7 @@ Item {
               font.family: root.fontFamily
               font.pixelSize: 12
             }
-            FmtButton { visible: !root.drawing; glyph: "+"; onClicked: root.sizeStep(1) }
+            FmtButton { label: strings.t("a11y.bigger"); visible: !root.drawing; glyph: "+"; onClicked: root.sizeStep(1) }
         }
       }
 
@@ -2231,7 +2354,7 @@ Item {
           anchors.centerIn: parent
           spacing: 6
           Repeater {
-            model: root.penColors
+            model: root.settings.penCustom ? root.penColors.concat([root.settings.penCustom]) : root.penColors
             Rectangle {
               required property string modelData
               width: 20; height: 20; radius: 10
@@ -2240,8 +2363,21 @@ Item {
               border.color: root.drawColor === modelData ? root.fgColor : root.tint(0.25)
               MouseArea {
                 anchors.fill: parent
-                onClicked: { root.drawColor = modelData; root.drawTool = "pen"; root.paletteOpen = false; root.focusMain() }
+                onClicked: { root.drawColor = modelData; if (root.drawTool !== "marker" && root.drawTool !== "text") root.drawTool = "pen"; root.paletteOpen = false; root.focusMain() }
               }
+            }
+          }
+          // Your own colour: #rrggbb, kept in Preferences.
+          FindField {
+            id: hexInput
+            width: 90
+            height: 20
+            placeholder: "#rrggbb"
+            Keys.onPressed: function(event) {
+              if (event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter) return
+              var hex = text.trim().replace(/^([0-9a-fA-F]{6})$/, "#$1").toLowerCase()
+              if (/^#[0-9a-f]{6}$/.test(hex)) { root.setSetting("penCustom", hex); root.drawColor = hex; root.paletteOpen = false; root.focusMain() }
+              event.accepted = true
             }
           }
         }
@@ -2644,6 +2780,10 @@ Item {
   component IconButton: Rectangle {
     id: btn
     property string glyph
+    property string label: ""
+    Accessible.role: Accessible.Button
+    Accessible.name: label || glyph
+    Accessible.onPressAction: btn.clicked()
     property bool active: false
     signal clicked()
     signal rightClicked()
@@ -2686,7 +2826,7 @@ Item {
     Row {
       anchors { right: parent.right; verticalCenter: parent.verticalCenter }
       spacing: 2
-      IconButton { glyph: "‹"; onClicked: row.decrease() }
+      IconButton { glyph: "‹"; label: row.label + ": " + strings.t("a11y.less"); onClicked: row.decrease() }
       Text {
         width: 44
         anchors.verticalCenter: parent.verticalCenter
@@ -2697,13 +2837,17 @@ Item {
         font.family: root.fontFamily
         font.pixelSize: 12
       }
-      IconButton { glyph: "›"; onClicked: row.increase() }
+      IconButton { glyph: "›"; label: row.label + ": " + strings.t("a11y.more"); onClicked: row.increase() }
     }
   }
 
   component FmtButton: Rectangle {
     id: tb
     property string glyph
+    property string label: ""
+    Accessible.role: Accessible.Button
+    Accessible.name: label || glyph
+    Accessible.onPressAction: if (tb.enabled) tb.clicked()
     property bool active: false
     property bool bold: false
     property bool italic: false
@@ -2789,6 +2933,12 @@ Item {
     id: trow
     property string label
     property string key          // the boolean setting it switches
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: label
+    Accessible.checkable: true
+    Accessible.checked: on
+    Accessible.onToggleAction: root.setSetting(key, !on)
+    Accessible.onPressAction: root.setSetting(key, !on)
     readonly property bool on: !!root.settings[key]
     width: parent ? parent.width : 0
     height: 26
@@ -2820,6 +2970,9 @@ Item {
   component TextButton: Rectangle {
     id: tbtn
     property string label
+    Accessible.role: Accessible.Button
+    Accessible.name: label
+    Accessible.onPressAction: tbtn.clicked()
     property bool primary: false
     signal clicked()
     width: tbtnText.implicitWidth + 20
@@ -2842,6 +2995,9 @@ Item {
   component LinkRow: Rectangle {
     id: link
     property string label
+    Accessible.role: Accessible.Button
+    Accessible.name: label
+    Accessible.onPressAction: link.clicked()
     signal clicked()
     width: parent ? parent.width : 0
     height: 26
