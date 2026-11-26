@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import QtQuick.Dialogs
 import qs.Commons
 import qs.Commons as Commons
@@ -118,15 +119,19 @@ Item {
     mapFallback.restart()
   }
 
-  // Preference: hide once another window takes focus (clicking outside). A short
-  // delay rides out focus flicker; the image picker's own window doesn't count.
-  readonly property bool windowActive: card.Window.active
+  // Preference: hide on a click outside the window, the way Omarchy's popups
+  // close: Hyprland's focus grab is cleared by a click anywhere else (not by
+  // focus moving on its own). Paused while the image picker is open.
   property bool pickerOpen: false
-  onWindowActiveChanged: if (windowActive) blurHide.stop(); else if (settings.hideOnBlur && opened && mapped) blurHide.restart()
-  Timer {
-    id: blurHide
-    interval: 200
-    onTriggered: if (!root.windowActive && root.settings.hideOnBlur && root.opened && root.mapped && !root.pickerOpen) root.dismiss()
+  HyprlandFocusGrab {
+    id: outsideClick
+    windows: [window]
+    active: root.settings.hideOnBlur && root.opened && root.mapped && !root.pickerOpen
+    onCleared: {
+      // Hyprland ends the grab itself; bind it again for the next opening.
+      outsideClick.active = Qt.binding(function() { return root.settings.hideOnBlur && root.opened && root.mapped && !root.pickerOpen })
+      if (root.opened) root.dismiss()
+    }
   }
 
   // If hyprctl can't run, open anyway (centred) instead of never showing.
