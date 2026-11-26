@@ -78,3 +78,12 @@ function localImagesOnly(html) {
 
 // Ctrl+click opens only web and mail links, never files or other programs.
 function isOpenableLink(url) { return /^(https?:|mailto:)/i.test(String(url)) }
+
+// Where `query` occurs in `text`, ignoring case: the start offset of each
+// match, left to right, not overlapping. The query is literal text.
+function findAll(text, query) {
+  if (!query) return []
+  var re = new RegExp(String(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), out = [], m
+  while ((m = re.exec(String(text)))) out.push(m.index)
+  return out
+}

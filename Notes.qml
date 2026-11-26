@@ -477,6 +477,70 @@ Item {
     publish()
   }
 
+  // ---- Find (Ctrl+F) and replace (Ctrl+H) in the open note -------------------
+  // Matches are counted in the editor's plain text, which lines up one to one
+  // with document positions. The match stays selected (persistentSelection)
+  // while typing in the find field.
+  property bool findOpen: false
+  property bool replaceOpen: false
+  property string findQuery: ""
+  property string replaceWith: ""
+  property var findHits: []          // start offsets of the matches
+  property int findIndex: -1
+
+  function openFind(withReplace) {
+    if (drawing) return
+    var sel = editor.selectedText
+    if (sel && sel.indexOf("\u2029") < 0 && sel.length <= 200) findQuery = sel
+    findOpen = true
+    if (withReplace) replaceOpen = true
+    Qt.callLater(function() { findInput.focusInput(); findInput.selectAll() })
+    runFind(0)
+  }
+
+  function closeFind() {
+    if (!findOpen) return
+    findOpen = false
+    replaceOpen = false
+    findHits = []
+    findIndex = -1
+    focusMain()
+  }
+
+  // step 0: the match at or after the cursor; 1 / -1: the next / previous one (wrapping).
+  function runFind(step) {
+    var hits = Names.findAll(editor.getText(0, editor.length), findQuery)
+    findHits = hits
+    if (!hits.length) { findIndex = -1; return }
+    var start = editor.selectionStart, i = -1, k
+    if (step < 0) { for (k = hits.length - 1; k >= 0; k--) if (hits[k] < start) { i = k; break } if (i < 0) i = hits.length - 1 }
+    else { for (k = 0; k < hits.length; k++) if (step === 0 ? hits[k] >= start : hits[k] > start) { i = k; break } if (i < 0) i = 0 }
+    findIndex = i
+    editor.select(hits[i], hits[i] + findQuery.length)
+  }
+
+  // The editor reads inserted text as HTML: escape it, and keep runs of spaces.
+  function insertPlain(start, end, text) {
+    editor.remove(start, end)
+    if (text) editor.insert(start, Names.escapeHtml(text).replace(/ (?= )/g, "&nbsp;"))
+  }
+
+  function replaceOne() {
+    var start = editor.selectionStart, end = editor.selectionEnd
+    if (!findQuery || editor.getText(start, end).toLowerCase() !== findQuery.toLowerCase()) { runFind(0); return }
+    insertPlain(start, end, replaceWith)
+    editor.cursorPosition = start + replaceWith.length
+    runFind(0)
+  }
+
+  function replaceAll() {
+    if (!findQuery) return
+    var hits = Names.findAll(editor.getText(0, editor.length), findQuery)
+    for (var i = hits.length - 1; i >= 0; i--) insertPlain(hits[i], hits[i] + findQuery.length, replaceWith)
+    runFind(0)
+  }
+  onCurrentChanged: closeFind()
+
   // ---- Capture without opening the window -----------------------------------
   //   omarchy-shell io.github.carlthegreatt.omanotes append "some text"
   // adds the text, with the time, to the Inbox note (made on first use) and
@@ -1188,9 +1252,12 @@ Item {
       if (root.modal !== "") root.modal = ""
       else if (root.settingsOpen || root.plusMenuOpen || root.paletteOpen) { root.settingsOpen = false; root.plusMenuOpen = false; root.paletteOpen = false }
       else if (root.confirmCloseIndex >= 0) root.confirmCloseIndex = -1
+      else if (root.findOpen) root.closeFind()
       else root.dismiss()
     } else if (ctrl && shift && event.key === Qt.Key_T) root.reopenTab()
     else if (ctrl && event.key === Qt.Key_D) root.toggleKind()
+    else if (ctrl && event.key === Qt.Key_F && !root.drawing) root.openFind(false)
+    else if (ctrl && event.key === Qt.Key_H && !root.drawing) root.openFind(true)
     else if (ctrl && !shift && event.key === Qt.Key_V) root.pasteClipboard()
     else if (root.drawing && root.selectedImage >= 0 && (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)) root.deleteSelectedImage()
     else if (root.drawing && ctrl && (event.key === Qt.Key_Y || (shift && event.key === Qt.Key_Z))) root.redoDraw()
@@ -1293,7 +1360,7 @@ Item {
   // ---- Guide (F1) ---------------------------------------------------------
   readonly property var guideRows: [
     [root.shortcutLabel || "Super+Z", "guide.toggle"], ["Esc", "guide.hide"],
-    ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"], ["Ctrl+D", "guide.draw"], ["guide.panKey", "guide.pan"],
+    ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"], ["Ctrl+F / Ctrl+H", "guide.find"], ["Ctrl+D", "guide.draw"], ["guide.panKey", "guide.pan"],
     ["Ctrl+Tab", "guide.next"], ["Ctrl+1–9", "guide.jump"], ["Ctrl+O", "guide.notes"],
     ["Ctrl+= / − / 0", "guide.zoom"], ["Ctrl+S", "guide.save"], ["Ctrl+,", "guide.settings"], ["F1", "guide.guide"],
     ["Ctrl+Z / Ctrl+Shift+Z", "guide.undo"], ["Ctrl+B / Ctrl+I", "guide.boldItalic"], ["guide.ctrlClickKey", "guide.ctrlClick"],
@@ -1578,6 +1645,93 @@ Item {
           spacing: 4
           TextButton { label: strings.t("conflict.theirs"); onClicked: { root.resolveConflict(false); root.focusMain() } }
           TextButton { label: strings.t("conflict.mine"); primary: true; onClicked: { root.resolveConflict(true); root.focusMain() } }
+        }
+      }
+
+      // ---- Find bar (Ctrl+F), replace row (Ctrl+H) ----
+      Rectangle {
+        id: findBar
+        visible: root.findOpen && !root.drawing
+        z: 6
+        anchors { top: conflictBar.visible ? conflictBar.bottom : topBar.bottom; right: parent.right; topMargin: 8; rightMargin: root.pad - 10 }
+        width: Math.min(340, parent.width - 2 * root.pad + 20)
+        height: findColumn.implicitHeight + 12
+        radius: Math.min(8, root.radius)
+        color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.96)
+        border.width: 1
+        border.color: root.tint(0.12)
+        MouseArea { anchors.fill: parent }   // clicks here don't reach the note below
+
+        Column {
+          id: findColumn
+          anchors { left: parent.left; right: parent.right; top: parent.top; margins: 6 }
+          spacing: 4
+
+          Item {
+            width: parent.width
+            height: 28
+            FindField {
+              id: findInput
+              anchors { left: parent.left; right: findCount.left; rightMargin: 6; verticalCenter: parent.verticalCenter }
+              placeholder: strings.t("find.find")
+              text: root.findQuery
+              onTextEdited: { root.findQuery = text; root.runFind(0) }
+              Keys.onPressed: function(event) {
+                var ctrl = event.modifiers & Qt.ControlModifier
+                if (event.key === Qt.Key_Escape) root.closeFind()
+                else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.runFind(event.modifiers & Qt.ShiftModifier ? -1 : 1)
+                else if (ctrl && event.key === Qt.Key_H) { root.replaceOpen = !root.replaceOpen; if (root.replaceOpen) Qt.callLater(function() { replaceInput.focusInput() }) }
+                else if (ctrl && event.key === Qt.Key_F) selectAll()
+                else if (event.key === Qt.Key_Tab && root.replaceOpen) replaceInput.focusInput()
+                else return
+                event.accepted = true
+              }
+            }
+            Text {
+              id: findCount
+              anchors { right: findButtons.left; rightMargin: 4; verticalCenter: parent.verticalCenter }
+              textFormat: Text.PlainText
+              text: root.findHits.length ? strings.t("find.count").arg(root.findIndex + 1).arg(root.findHits.length)
+                  : (root.findQuery ? strings.t("find.none") : "")
+              color: root.findQuery && !root.findHits.length ? Color.urgent : root.mutedColor
+              font.family: root.fontFamily
+              font.pixelSize: 11
+            }
+            Row {
+              id: findButtons
+              anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+              IconButton { glyph: "‹"; onClicked: root.runFind(-1) }
+              IconButton { glyph: "›"; onClicked: root.runFind(1) }
+              IconButton { glyph: "×"; onClicked: root.closeFind() }
+            }
+          }
+
+          Item {
+            visible: root.replaceOpen
+            width: parent.width
+            height: visible ? 28 : 0
+            FindField {
+              id: replaceInput
+              anchors { left: parent.left; right: replaceButtons.left; rightMargin: 6; verticalCenter: parent.verticalCenter }
+              placeholder: strings.t("find.replaceWith")
+              text: root.replaceWith
+              onTextEdited: root.replaceWith = text
+              Keys.onPressed: function(event) {
+                if (event.key === Qt.Key_Escape) root.closeFind()
+                else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) root.replaceOne()
+                else if (event.key === Qt.Key_Backtab || event.key === Qt.Key_Tab) findInput.focusInput()
+                else return
+                event.accepted = true
+              }
+            }
+            Row {
+              id: replaceButtons
+              anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+              spacing: 4
+              TextButton { label: strings.t("find.replace"); onClicked: root.replaceOne() }
+              TextButton { label: strings.t("find.all"); onClicked: root.replaceAll() }
+            }
+          }
         }
       }
 
@@ -2344,6 +2498,40 @@ Item {
       target: null
       dragThreshold: 0
       onActiveChanged: if (active) edge.Window.window.startSystemResize(edge.edges)
+    }
+  }
+
+  component FindField: Rectangle {
+    id: ff
+    property alias text: ffInput.text
+    property string placeholder
+    signal textEdited()
+    function selectAll() { ffInput.selectAll() }
+    function focusInput() { ffInput.forceActiveFocus() }
+    height: 26
+    radius: Math.min(6, root.radius)
+    color: root.tint(0.06)
+    TextInput {
+      id: ffInput
+      anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+      verticalAlignment: TextInput.AlignVCenter
+      clip: true
+      color: root.fgColor
+      selectionColor: Color.accent
+      selectedTextColor: root.bgColor
+      selectByMouse: true
+      font.family: root.fontFamily
+      font.pixelSize: 12
+      onTextEdited: ff.textEdited()
+      Keys.forwardTo: [ff]   // the field's own Keys handler (set where it's used) sees keys first
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        visible: !parent.text
+        textFormat: Text.PlainText
+        text: ff.placeholder
+        color: root.mutedColor
+        font: parent.font
+      }
     }
   }
 

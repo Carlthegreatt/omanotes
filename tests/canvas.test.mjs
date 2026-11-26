@@ -130,3 +130,12 @@ test('notes load pictures only from their folder; Ctrl+click opens only web link
   assert.ok(Names.isOpenableLink('mailto:a@b.c'))
   for (const bad of ['file:///etc/passwd', 'javascript:x', '/usr/bin/x', 'steam://run/1']) assert.ok(!Names.isOpenableLink(bad), bad)
 })
+
+test('find: every match, ignoring case, query taken literally', () => {
+  assert.deepEqual(Names.findAll('Aa aA aa', 'aa'), [0, 3, 6])
+  assert.deepEqual(Names.findAll('a.b axb a.b', 'a.b'), [0, 8])           // the dot is not a wildcard
+  assert.deepEqual(Names.findAll('(x) [y] $z', '[y]'), [4])
+  assert.deepEqual(Names.findAll('aaa', 'aa'), [0])                      // no overlaps
+  assert.deepEqual(Names.findAll('abc', ''), [])
+  assert.deepEqual(Names.findAll('Straße STRASSE', 'straße'), [0])       // same length as typed
+})

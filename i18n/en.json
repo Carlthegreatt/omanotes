@@ -102,5 +102,12 @@
   "conflict.mine": "Keep mine",
   "inbox": "Inbox",
   "bar.tooltip": "Notes: click to show or hide, middle-click for the notes list, right-click for a new note",
-  "bar.problem": "Notes: a save failed or a note needs a choice. Click to open."
+  "bar.problem": "Notes: a save failed or a note needs a choice. Click to open.",
+  "find.find": "Find",
+  "find.replaceWith": "Replace with",
+  "find.count": "%1 of %2",
+  "find.none": "No results",
+  "find.replace": "Replace",
+  "find.all": "All",
+  "guide.find": "Find in this note / find and replace (Enter: next, Shift+Enter: previous)"
 }
