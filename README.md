@@ -13,17 +13,19 @@ other windows on every workspace, and leaves the apps behind it clickable.
   undo, redo, bold, italic, strikethrough, clear, cut, copy, paste, insert
   image and text size, docked at the bottom. It stays until you middle-click
   the notch again.
-- **Canvas tabs.** Ctrl+D turns an empty tab into a canvas for drawing (or back
-  into a note). The format bar then holds pen, eraser, a colour palette (ink
-  and accent follow the theme, plus six fixed colours), pen size, a hand tool, zoom and clear. Scroll or middle-drag to move
-  around, Ctrl+scroll or pinch to zoom. Ctrl+V (or the picture button) puts a picture on a canvas; with the
-  hand tool, drag it to move, drag its corner to resize, Delete to remove.
-  Each canvas is saved as an `.svg` you can open anywhere, pictures included.
+- **Canvas tabs.** Ctrl+D turns an empty tab into a canvas for drawing (or
+  back into a note), and right-clicking + opens a new note or canvas. The
+  format bar then holds pen, eraser, a hand tool, a colour palette (ink and
+  accent follow the theme, plus six fixed colours), pen size, zoom and clear.
+  Scroll or middle-drag to move around, Ctrl+scroll or pinch to zoom. Ctrl+V
+  (or the picture button) puts a picture on a canvas; with the hand tool,
+  drag it to move, drag its corner to resize, and Delete removes it. Each
+  canvas is saved as an `.svg` you can open anywhere, pictures included.
 - **Omarchy, dark or light.** Follows your Omarchy theme by default; Settings
   can switch it to a fixed dark or light look.
 - **Saved as you type.** Each note is a Markdown file in
-  `~/Documents/Notes/Scratchpad/Notes`, named after its first line (kept short) and written a
-  third of a second after you stop typing. Every save goes to disk in one
+  `~/Documents/Notes/Scratchpad/Notes`, named after its first line (kept
+  short) and written a third of a second after you stop typing. Every save goes to disk in one
   step, so a crash never leaves a half-written note.
 - **Nothing is lost by accident.** A tab with text needs two presses to
   close, and closed notes go to `.trash` in the same folder, where the notes
@@ -39,7 +41,8 @@ other windows on every workspace, and leaves the apps behind it clickable.
 omarchy plugin add https://github.com/Carlthegreatt/omanotes --enable
 ```
 
-Then add the key and the window rule to your Hyprland config.
+It uses `wl-paste` (wl-clipboard) and `magick` (ImageMagick) for pictures;
+Omarchy ships both. Then add the key and the window rule to your Hyprland config.
 
 `~/.config/hypr/bindings.lua`:
 
@@ -71,12 +74,15 @@ Check the config with `hyprctl reload && hyprctl configerrors`.
 | Super+Z              | Show or hide the notes                    |
 | Esc                  | Hide (or close a menu)                    |
 | Ctrl+T / Ctrl+W      | New tab / close tab (twice if it has text) |
+| Right-click +        | New note or new canvas                    |
 | Ctrl+Shift+T         | Reopen the last closed tab                |
 | Ctrl+D               | Empty tab: note ⇄ canvas (a tab with content opens a new one) |
 | Ctrl+Tab, Ctrl+1–9   | Switch tabs                               |
 | Ctrl+O               | All notes, including closed ones          |
 | Ctrl+= / − / 0       | Text size bigger / smaller / reset (zoom on a canvas) |
 | Scroll / middle-drag | Move around a canvas (Ctrl+scroll or pinch zooms) |
+| Ctrl+V               | Paste text, or a picture (into a note or onto a canvas) |
+| Delete               | Remove the picture picked with the hand tool |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo                              |
 | Ctrl+B / Ctrl+I      | Bold / italic                             |
 | Ctrl+click a link    | Open it                                   |
@@ -109,16 +115,16 @@ omarchy-shell shell summon carl.notes '{"modal":"format"}'   # show the format b
 │   ├── <first line>.md  one file per note tab
 │   └── images/          pasted or inserted pictures (wider than 1920px scaled down)
 ├── Canvases/
-│   └── Canvas.svg       one file per canvas tab ("Canvas 2.svg", …)
+│   ├── Canvas.svg       one file per canvas tab ("Canvas 2.svg", …)
 │   └── images/          pictures on canvases
 ├── .scratchpad.json     tab order, window position and size, settings
-└── .trash/              closed notes, as "<title> ~<date>.md"
+└── .trash/              closed tabs, as "<title> ~<date>.md" (or .svg)
 ```
 
-If `.scratchpad.json` is lost, every note and canvas still opens as a tab.
-Files from older versions, kept loose in the folder, are moved into `Notes/` and
-`Canvases/` on start (never over a file with the same name). If it's damaged, a copy is kept as `.scratchpad.json.corrupt-<time>` and
-it's rebuilt.
+If `.scratchpad.json` is lost, every note and canvas still opens as a tab. If
+it's damaged, a copy is kept as `.scratchpad.json.corrupt-<time>` and it's
+rebuilt. Files from older versions, kept loose in the folder, are moved into
+`Notes/` and `Canvases/` on start (never over a file with the same name).
 
 ## Limits
 
@@ -127,7 +133,10 @@ it's rebuilt.
 - After a save, a literal `*word*` typed as text reads back as italic.
 - The eraser removes whole strokes. Zoom and position aren't saved: a canvas
   reopens at 100% after a shell restart.
-- Closed notes stay in `.trash` until you empty it yourself.
+- Closed notes stay in `.trash`, and pictures stay in `images/` after the
+  note or canvas using them is gone, until you clean them up yourself.
+- Pasted pictures can be PNG, JPEG, GIF, WebP or BMP; an animated one keeps
+  its first frame.
 - Typing in the third of a second before a shutdown or shell restart may not
   be saved.
 - Pinning keeps the window above tiled windows; another floating window you

@@ -912,8 +912,11 @@ Item {
   property int insertPos: 0
   property string pendingImage: ""
   property bool pasteToCanvas: false  // the image being saved goes on the canvas, not into the note
+  property var pasteTab: null         // the tab it was meant for; nothing is placed if another tab is open by then
 
   function pickImage() {
+    if (copyImage.running) return
+    pasteTab = tabs[current]
     pasteToCanvas = drawing
     insertPos = editor.cursorPosition
     imagePicker.open()
@@ -926,9 +929,12 @@ Item {
     nameFilters: [strings.t("imageFiles") + " (*.png *.jpg *.jpeg *.gif *.webp *.bmp)"]
     currentFolder: "file://" + root.home + "/Pictures"
     onAccepted: {
+      if (copyImage.running) return
       var src = decodeURIComponent(String(selectedFile).replace(/^file:\/\//, ""))
       root.pendingImage = "images/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss-zzz") + ".png"
-      copyImage.command = ["sh", "-c", 'mkdir -p "$(dirname "$2")" && magick "$1" -resize "1920x>" "$2"',
+      copyImage.command = ["sh", "-c", 'e=$(printf %s "${1##*.}" | tr A-Z a-z)\n'
+        + 'case "$e" in png|jpg|jpeg|gif|webp|bmp) ;; *) exit 1 ;; esac\n'
+        + 'mkdir -p "$(dirname "$2")" && magick "$e:$1[0]" -resize "1920x>" "png:$2"',
                            "sh", src, (root.pasteToCanvas ? root.drawDir : root.textDir) + "/" + root.pendingImage]
       copyImage.running = true
     }
@@ -938,11 +944,12 @@ Item {
   // images/ like a picked one; anything else pastes as usual. Exit 3 = no image.
   function pasteClipboard() {
     if (copyImage.running) return
+    pasteTab = tabs[current]
     pasteToCanvas = drawing
     insertPos = editor.cursorPosition
     pendingImage = "images/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss-zzz") + ".png"
-    copyImage.command = ["sh", "-c", 't=$(wl-paste --list-types 2>/dev/null | grep -m1 "^image/") || exit 3\n'
-      + 'mkdir -p "$(dirname "$1")" && wl-paste --no-newline --type "$t" | magick - -resize "1920x>" "png:$1"',
+    copyImage.command = ["sh", "-c", 't=$(wl-paste --list-types 2>/dev/null | grep -m1 -xE "image/(png|jpeg|gif|webp|bmp)") || exit 3\n'
+      + 'mkdir -p "$(dirname "$1")" && wl-paste --no-newline --type "$t" | magick "${t#image/}:-[0]" -resize "1920x>" "png:$1"',
       "sh", (pasteToCanvas ? drawDir : textDir) + "/" + pendingImage]
     copyImage.running = true
   }
@@ -950,10 +957,11 @@ Item {
   Process {
     id: copyImage
     onExited: function(code) {
+      // Placed only if the tab it was meant for is still open; the file stays in images/ either way.
+      if (root.tabs[root.current] !== root.pasteTab) return
       if (code === 3) { if (!root.pasteToCanvas) { editor.paste(); root.markEdited() } return }
       if (code !== 0) { root.saveError = strings.t("imageError"); return }
-      // Placed only if that canvas is still the open tab; the file stays in images/ either way.
-      if (root.pasteToCanvas) { if (root.drawing) root.addCanvasImage(root.pendingImage); return }
+      if (root.pasteToCanvas) { root.addCanvasImage(root.pendingImage); return }
       // Paragraph separators put the image on a line of its own.
       var src = encodeURI(root.pendingImage)
       editor.insert(Math.min(root.insertPos, editor.length),
@@ -1193,7 +1201,17 @@ Item {
         ListView {
           id: tabList
           orientation: ListView.Horizontal
-          width: Math.min(contentWidth, topBar.width - 28 - topBar.spacing)
+          // Sized from measured titles, not contentWidth, which depends on the width and loops.
+          readonly property real tabsWidth: {
+            root.revision; root.confirmCloseIndex
+            var w = spacing * Math.max(0, root.tabs.length - 1)
+            for (var i = 0; i < root.tabs.length; i++)
+              w += Math.ceil(labelMetrics.advanceWidth(i === root.confirmCloseIndex ? strings.t("closeTab") : root.title(i))) + Math.ceil(closeMetrics.advanceWidth("×")) + 22
+            return w
+          }
+          FontMetrics { id: labelMetrics; font.family: root.fontFamily; font.pixelSize: 12 }
+          FontMetrics { id: closeMetrics; font.pixelSize: 14 }
+          width: Math.min(tabsWidth, topBar.width - 28 - topBar.spacing)
           height: topBar.height
           spacing: 2
           clip: true
