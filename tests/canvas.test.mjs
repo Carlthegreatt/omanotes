@@ -232,3 +232,8 @@ test('#tags match whole tags', () => {
   assert.ok(!Names.tagMatches('the #workshop', '#work'))
   assert.ok(Names.tagMatches('#Work', 'work'))
 })
+
+test('typed [[links]] come back whatever the writer escaped', () => {
+  assert.equal(Names.linksToWiki('see \\[[Plans]] and *it*'), 'see [[Plans]] and *it*')
+  assert.equal(Names.linksToWiki('[[Plain]]'), '[[Plain]]')
+})

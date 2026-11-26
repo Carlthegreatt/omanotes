@@ -110,5 +110,23 @@
   "find.replace": "Replace",
   "find.all": "All",
   "guide.find": "Find in this note / find and replace (Enter: next, Shift+Enter: previous)",
-  "pref.barIcon": "Show icon in the bar"
+  "pref.barIcon": "Show icon in the bar",
+  "remind.how": "Write a time in the line first: @15:00, @3pm or in 25m",
+  "remind.set": "Reminder set for %1",
+  "ocr.how": "Put the cursor beside a picture to read its text",
+  "ocr.reading": "Reading the text in the picture…",
+  "ocr.none": "No text found in the picture",
+  "history": "History of this note",
+  "history.hint": "Click a copy to put it back. The current text is kept as a copy first.",
+  "history.none": "No copies yet. One is kept at most every 5 minutes as you write.",
+  "pref.wordCount": "Word count",
+  "count.words": {
+    "one": "%1 word",
+    "other": "%1 words"
+  },
+  "guide.check": "Make the line a checklist item, or tick it (a click on the box works too)",
+  "guide.remind": "Set an Omarchy reminder from the line (@15:00, @3pm, in 25m)",
+  "guide.ocr": "Read the text in the picture beside the cursor",
+  "guide.link": "Link to another note; Ctrl+click opens it (and makes it if needed)",
+  "guide.moveTab": "Move the tab left or right"
 }

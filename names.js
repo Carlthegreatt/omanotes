@@ -130,7 +130,7 @@ function linksToWiki(md) {
       return "[[" + name + "]]"
     })
     // typed as text: the writer escaped the brackets
-    .replace(/\\\[\\\[((?:[^\[\]\n\\]|\\.){1,200})\\\]\\\]/g, function(all, name) {
+    .replace(/\\?\[\\?\[((?:[^\[\]\n\\]|\\.){1,200})\\?\]\\?\]/g, function(all, name) {
       return "[[" + name.replace(/\\(.)/g, "$1") + "]]"
     })
 }

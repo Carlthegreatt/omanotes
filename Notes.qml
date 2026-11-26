@@ -41,7 +41,7 @@ Item {
 
   // x/y < 0 means "centre on the screen".
   readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, dots: true, toolbar: false, theme: "auto", x: -1, y: -1, w: 760, h: 480,
-                                      hideOnBlur: false, newOnOpen: false, narrow: false, confirmClose: true, autoClean: false, lastClean: 0, barIcon: true })
+                                      hideOnBlur: false, newOnOpen: false, narrow: false, confirmClose: true, autoClean: false, lastClean: 0, barIcon: true, wordCount: false, penCustom: "" })
   readonly property int minW: 360
   readonly property int pad: 28     // one inset for tabs, text and the dot grid, on every side
   readonly property int minH: 220
@@ -75,6 +75,7 @@ Item {
   // Matches the name or the text of a note (canvases by name).
   readonly property var shownEntries: {
     var q = notesQuery.trim().toLowerCase()
+    if (/^#[^\s#]+$/.test(q)) return noteEntries.filter(function(e) { return Names.tagMatches(e.search, q) })   // #tag: whole tags only
     return q ? noteEntries.filter(function(e) { return e.search.indexOf(q) >= 0 }) : noteEntries
   }
   readonly property bool isSaved: loaded && saveError === "" && !hasConflict && pendingWrites === 0 && !saveTimer.running
@@ -129,6 +130,9 @@ Item {
     opened = true
     try {
       var payload = JSON.parse(payloadJson || "{}")
+      if (payload && payload.daily === true && loaded) openDaily()
+      // {"paste":true}: a screenshot (or text) on the clipboard goes into the open note or canvas
+      if (payload && payload.paste === true && loaded) Qt.callLater(pasteClipboard)
       if (payload && payload["new"] === true && loaded) {
         syncCurrent()
         if (drawing || tabs[current].text.trim() !== "") newTab(false)
@@ -284,7 +288,7 @@ Item {
 
   function markdownToHtml(md) {
     conv.textFormat = TextEdit.MarkdownText
-    conv.text = md
+    conv.text = Names.wikiToLinks(md)   // [[Name]] becomes a note: link
     conv.textFormat = TextEdit.RichText
     var html = Names.localImagesOnly(cleanHtml(conv.text))
     conv.text = ""
@@ -369,7 +373,7 @@ Item {
     conv.textFormat = TextEdit.RichText
     conv.text = ""
     while (out.length && out[out.length - 1] === "&nbsp;") out.pop()
-    return out.length ? Names.restoreLiterals(out.join("\n\n")) + "\n" : ""
+    return out.length ? Names.linksToWiki(Names.restoreLiterals(out.join("\n\n"))) + "\n" : ""
   }
 
   // First line of a note as plain text, for tab titles and file names.
@@ -411,6 +415,7 @@ Item {
       s[k] = v
     }
     if (["auto", "dark", "light"].indexOf(s.theme) < 0) s.theme = "auto"
+    if (!/^#[0-9a-fA-F]{6}$/.test(s.penCustom)) s.penCustom = ""
     return s
   }
 
@@ -484,6 +489,178 @@ Item {
     pendingCaptures = []
     for (var c = 0; c < waiting.length; c++) capture(waiting[c])
     publish()
+  }
+
+  // ---- Editing a note by its Markdown paragraphs ----------------------------
+  // serialize() writes one Markdown paragraph per editor block, so block n of
+  // the editor is paragraph n of the Markdown: checklists and reminder marks are
+  // changed there, then the note is shown again with the cursor where it was.
+  function blockRange(pos) {
+    var plain = editor.getText(0, editor.length)
+    var start = plain.lastIndexOf("\u2029", pos - 1) + 1, end = plain.indexOf("\u2029", pos)
+    return { start: start, end: end < 0 ? plain.length : end, index: plain.slice(0, start).split("\u2029").length - 1, text: plain.slice(start, end < 0 ? plain.length : end) }
+  }
+  function editBlock(pos, change) {
+    if (drawing) return
+    var b = blockRange(pos), cursor = editor.cursorPosition
+    var md = serialize().replace(/\n$/, ""), blocks = md === "" ? [] : md.split("\n\n")
+    while (blocks.length <= b.index) blocks.push("&nbsp;")
+    blocks[b.index] = change(blocks[b.index])
+    var tab = tabs[current]
+    tab.text = blocks.join("\n\n") + "\n"
+    tab.dirty = true
+    editorDirty = false
+    tab.cursor = cursor
+    showCurrent()
+    scheduleSave()
+  }
+  // Ctrl+Enter, or a click on the box: make the line a checklist item, or tick / untick it.
+  function toggleChecklist(pos) { editBlock(pos === undefined ? editor.cursorPosition : pos, Names.toggleChecklist) }
+
+  // Ctrl+R: an Omarchy reminder from the current line ("call dentist @15:00",
+  // "check oven in 25m"); the line gets a ⏰ mark.
+  function remindLine() {
+    if (drawing) return
+    var b = blockRange(editor.cursorPosition)
+    var r = Names.parseReminder(b.text, new Date())
+    if (!r) { showNotice(strings.t("remind.how")); return }
+    Quickshell.execDetached(["omarchy-reminder", String(r.minutes), r.message])
+    var when = r.at ? r.at.toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat) : ""
+    showNotice(strings.t("remind.set").arg(when))
+    if (b.text.indexOf("\u23f0") < 0)
+      editBlock(editor.cursorPosition, function(md) { return /^\s*[-*] \[[ xX]\] /.test(md) ? md.replace(/^(\s*[-*] \[[ xX]\] )/, "$1\u23f0 ") : "\u23f0 " + md.replace(/^&nbsp;$/, "") })
+  }
+
+  // Ctrl+Shift+O with the cursor beside a picture: its text, read by tesseract,
+  // goes in below it (OMARCHY_OCR_LANGS picks the languages, as Omarchy's own OCR).
+  property int ocrAt: -1
+  function readImageText() {
+    var i = drawing ? -1 : imageAtCursor()
+    var info = i >= 0 ? imageInfo(i, false) : null
+    if (!info) { showNotice(strings.t("ocr.how")); return }
+    var src = info.src
+    try { src = decodeURI(src) } catch (e) {}
+    if (!/^images\/[^\/]+$/.test(src)) { showNotice(strings.t("ocr.how")); return }
+    ocrAt = i + 1
+    ocrTab = tabs[current]
+    showNotice(strings.t("ocr.reading"))
+    ocrProc.command = ["tesseract", textDir + "/" + src, "-", "-l", Quickshell.env("OMARCHY_OCR_LANGS") || "eng"]
+    ocrProc.running = true
+  }
+  property var ocrTab: null
+  Process {
+    id: ocrProc
+    stdout: StdioCollector { id: ocrOut }
+    onExited: function(code) {
+      if (root.tabs[root.current] !== root.ocrTab) return
+      var text = ocrOut.text.replace(/\f/g, "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 20000)
+      if (code !== 0 || !text) { root.showNotice(strings.t("ocr.none")); return }
+      var html = text.split("\n").map(function(l) { return Names.escapeHtml(l) }).join("<br>")
+      editor.insert(Math.min(root.ocrAt, editor.length), "\u2029" + html)
+      root.notice = ""
+    }
+  }
+
+  // ---- Links between notes ----------------------------------------------------
+  // [[Name]] links to the note whose first line is Name (Ctrl+click opens it,
+  // and makes it if there is none). Renaming a note by its first line doesn't
+  // update links to it.
+  function openNoteByName(name) {
+    name = String(name).trim()
+    if (!name) return
+    var lower = name.toLowerCase()
+    for (var i = 0; i < tabs.length; i++)
+      if (!isDraw(tabs[i]) && firstLine(i).toLowerCase() === lower) { selectTab(i); focusMain(); return }
+    var path = textDir + "/" + baseName(name) + ".md", text = readFile(path)
+    if (text !== "" && Names.markdownFirstLine(text).toLowerCase() === lower) { openEntry({ path: path, trashed: false, tabIndex: -1 }); return }
+    syncCurrent()
+    tabs[current].cursor = editor.cursorPosition
+    tabs = tabs.concat([makeTab(Names.plainToMarkdown(name))])
+    current = tabs.length - 1
+    showCurrent()
+    scheduleSave()
+    focusMain()
+  }
+
+  // ---- Daily note -----------------------------------------------------------
+  // {"daily":true}: opens the note titled with today's date (yyyy-MM-dd), making it if needed.
+  function openDaily() { openNoteByName(Qt.formatDate(new Date(), "yyyy-MM-dd")) }
+
+  // ---- Note history -----------------------------------------------------------
+  // A copy of a note is kept in .history/<file>/ at most every 5 minutes as it
+  // is saved; "History of this note" in Settings lists them and puts one back
+  // (the current text is kept as a copy first). Copies older than 30 days go
+  // with the cleanup.
+  readonly property string historyDir: notesDir + "/.history"
+  property var lastSnapshot: ({})
+  function snapshot(file, text, force) {
+    if (!text || !text.trim()) return
+    var now = Date.now()
+    if (!force && now - (lastSnapshot[file] || 0) < 5 * 60 * 1000) return
+    lastSnapshot[file] = now
+    writeFile(historyDir + "/" + file + "/" + Qt.formatDateTime(new Date(), "yyyyMMdd-hhmmss") + file.replace(/^.*(\.\w+)$/, "$1"), text)
+  }
+  property var historyEntries: []
+  function showHistory() {
+    settingsOpen = false
+    historyEntries = []
+    modal = "history"
+    historyProc.command = ["find", historyDir + "/" + tabs[current].file, "-maxdepth", "1", "-type", "f", "-printf", "%f\\n"]
+    historyProc.running = true
+  }
+  Process {
+    id: historyProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var names = text.split("\n").filter(function(n) { return /^\d{8}-\d{6}\.\w+$/.test(n) }).sort().reverse()
+        root.historyEntries = names.map(function(n) {
+          var d = new Date(Number(n.slice(0, 4)), Number(n.slice(4, 6)) - 1, Number(n.slice(6, 8)), Number(n.slice(9, 11)), Number(n.slice(11, 13)), Number(n.slice(13, 15)))
+          return { name: d.toLocaleString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat), path: root.historyDir + "/" + root.tabs[root.current].file + "/" + n }
+        })
+      }
+    }
+  }
+  function restoreSnapshot(path) {
+    var text = readFile(path)
+    modal = ""
+    if (!text) return
+    syncCurrent()
+    var tab = tabs[current]
+    snapshot(tab.file, tab.text, true)
+    tab.text = text
+    tab.dirty = true
+    tab.strokes = undefined
+    tab.cursor = 0
+    showCurrent()
+    scheduleSave()
+    focusMain()
+  }
+
+  // ---- Tabs: move with Ctrl+Shift+Left / Right ------------------------------------
+  function moveTab(dir) {
+    var to = current + dir
+    if (to < 0 || to >= tabs.length) return
+    syncCurrent()
+    tabs[current].cursor = editor.cursorPosition
+    var next = tabs.slice(), t = next[current]
+    next[current] = next[to]
+    next[to] = t
+    tabs = next
+    current = to
+    revision++
+    scheduleSave()
+  }
+
+  // ---- Word count (Preferences, off by default) ------------------------------
+  property string countText: ""
+  Timer {
+    id: countTimer
+    interval: 400
+    onTriggered: {
+      var plain = root.drawing ? "" : editor.getText(0, editor.length).replace(/\ufffc/g, "")
+      var words = plain.split(/\s+/).filter(function(w) { return w !== "" }).length
+      root.countText = strings.tn("count.words", words).arg(Commons.I18n.formatNumber(words))
+    }
   }
 
   // ---- Find (Ctrl+F) and replace (Ctrl+H) in the open note -------------------
@@ -693,7 +870,7 @@ Item {
       }
       if (tab.dirty && !tab.conflict) {
         writeFile(pathOf(tab.file), tab.text, (function(t, text, oldPath) {
-          return function() { t.diskText = text; if (oldPath) removeIfUnused(oldPath) }
+          return function() { t.diskText = text; root.snapshot(t.file, text, false); if (oldPath) removeIfUnused(oldPath) }
         })(tab, tab.text, old))
         tab.dirty = false
         tab.onDisk = true
@@ -734,6 +911,7 @@ Item {
       tab.dirty = true
       scheduleSave()
     }
+    if (settings.wordCount) countTimer.restart()
     loadingText = true
     editor.text = themeLinks(markdownToHtml(tab.text))
     loadingText = false
@@ -1069,10 +1247,11 @@ Item {
     id: cleanupProc
     command: ["sh", "-c", 'cd "$1" || exit 1\n'
       + 'n=$(find .trash -maxdepth 1 -type f -mtime +30 -print -delete | wc -l)\n'
+      + '[ -d .history ] && n=$((n + $(find .history -type f -mtime +30 -print -delete | wc -l))) && find .history -mindepth 1 -type d -empty -delete\n'
       + 'for d in Notes Canvases; do\n'
       + '  for f in "$d"/images/*; do\n'
       + '    [ -f "$f" ] || continue\n'
-      + '    grep -rqF --include="*.md" --include="*.svg" -- "images/${f##*/}" Notes Canvases .trash 2>/dev/null || { rm -f -- "$f" && n=$((n + 1)); }\n'
+      + '    grep -rqF --include="*.md" --include="*.svg" -- "images/${f##*/}" Notes Canvases .trash .history 2>/dev/null || { rm -f -- "$f" && n=$((n + 1)); }\n'
       + '  done\n'
       + 'done\n'
       + 'echo "$n"', "sh", root.notesDir]
@@ -1153,6 +1332,7 @@ Item {
 
   // ---- Formatting (right-click bar, Ctrl+B / Ctrl+I) ------------------------
   function markEdited() {
+    if (settings.wordCount) countTimer.restart()
     if (loadingText) return
     editorDirty = true
     if (confirmCloseIndex === current) confirmCloseIndex = -1
@@ -1266,6 +1446,11 @@ Item {
     } else if (ctrl && shift && event.key === Qt.Key_T) root.reopenTab()
     else if (ctrl && event.key === Qt.Key_D) root.toggleKind()
     else if (ctrl && event.key === Qt.Key_F && !root.drawing) root.openFind(false)
+    else if (ctrl && shift && event.key === Qt.Key_Left) root.moveTab(-1)
+    else if (ctrl && shift && event.key === Qt.Key_Right) root.moveTab(1)
+    else if (ctrl && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !root.drawing) root.toggleChecklist()
+    else if (ctrl && event.key === Qt.Key_R && !root.drawing) root.remindLine()
+    else if (ctrl && shift && event.key === Qt.Key_O && !root.drawing) root.readImageText()
     else if (ctrl && event.key === Qt.Key_H && !root.drawing) root.openFind(true)
     else if (ctrl && !shift && event.key === Qt.Key_V) root.pasteClipboard()
     else if (root.drawing && root.selectedImage >= 0 && (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)) root.deleteSelectedImage()
@@ -1369,7 +1554,7 @@ Item {
   // ---- Guide (F1) ---------------------------------------------------------
   readonly property var guideRows: [
     [root.shortcutLabel || "Super+Z", "guide.toggle"], ["Esc", "guide.hide"],
-    ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"], ["Ctrl+F / Ctrl+H", "guide.find"], ["Ctrl+D", "guide.draw"], ["guide.panKey", "guide.pan"],
+    ["Ctrl+T", "guide.new"], ["Ctrl+W", "guide.close"], ["Ctrl+Shift+T", "guide.reopen"], ["Ctrl+F / Ctrl+H", "guide.find"], ["Ctrl+Enter", "guide.check"], ["Ctrl+R", "guide.remind"], ["Ctrl+Shift+O", "guide.ocr"], ["[[Name]]", "guide.link"], ["Ctrl+Shift+←/→", "guide.moveTab"], ["Ctrl+D", "guide.draw"], ["guide.panKey", "guide.pan"],
     ["Ctrl+Tab", "guide.next"], ["Ctrl+1–9", "guide.jump"], ["Ctrl+O", "guide.notes"],
     ["Ctrl+= / − / 0", "guide.zoom"], ["Ctrl+S", "guide.save"], ["Ctrl+,", "guide.settings"], ["F1", "guide.guide"],
     ["Ctrl+Z / Ctrl+Shift+Z", "guide.undo"], ["Ctrl+B / Ctrl+I", "guide.boldItalic"], ["guide.ctrlClickKey", "guide.ctrlClick"],
@@ -1803,7 +1988,22 @@ Item {
             acceptedModifiers: Qt.ControlModifier
             onTapped: function(point) {
               var link = editor.linkAt(point.position.x, point.position.y)
-              if (link && Names.isOpenableLink(link)) Qt.openUrlExternally(link)
+              if (/^note:/.test(link)) { try { root.openNoteByName(decodeURIComponent(link.slice(5))) } catch (e) {} return }
+              if (link && Names.isOpenableLink(link)) { Qt.openUrlExternally(link); return }
+              // [[Name]] typed but not yet shown as a link
+              var pos = editor.positionAt(point.position.x, point.position.y), plain = editor.getText(0, editor.length)
+              var open = plain.lastIndexOf("[[", pos), close = plain.indexOf("]]", Math.max(open, 0))
+              if (open >= 0 && close >= pos - 2 && plain.slice(open, close).indexOf("\n") < 0 && plain.slice(open + 2, close).indexOf("\u2029") < 0)
+                root.openNoteByName(plain.slice(open + 2, close))
+            }
+          }
+          TapHandler {
+            acceptedModifiers: Qt.NoModifier
+            onTapped: function(point) {
+              var pos = editor.positionAt(point.position.x, point.position.y)
+              var b = root.blockRange(pos)
+              if (point.position.x < editor.positionToRectangle(b.start).x - 2
+                  && /class="(un)?checked"/.test(editor.getFormattedText(b.start, b.end))) root.toggleChecklist(b.start)
             }
           }
           HoverHandler { cursorShape: editor.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor }
@@ -1902,6 +2102,17 @@ Item {
           onActiveChanged: last = 1
           onActiveScaleChanged: { root.zoomAt(centroid.position.x, centroid.position.y, activeScale / last); last = activeScale }
         }
+      }
+
+      // Preferences › Word count: a quiet count at the bottom left of a note.
+      Text {
+        visible: root.settings.wordCount && !root.drawing && root.countText !== ""
+        anchors { left: parent.left; bottom: parent.bottom; leftMargin: root.pad; bottomMargin: 8 }
+        textFormat: Text.PlainText
+        text: root.countText
+        color: root.mutedColor
+        font.family: root.fontFamily
+        font.pixelSize: 10
       }
 
       // Only shown when something is wrong.
@@ -2067,7 +2278,7 @@ Item {
             Text {
               textFormat: Text.PlainText
               text: root.modal === "welcome" ? strings.t("tour." + (root.tourStep + 1) + ".title")
-                  : root.modal === "guide" ? strings.t("guide") : strings.t("notes")
+                  : root.modal === "guide" ? strings.t("guide") : root.modal === "history" ? strings.t("history") : strings.t("notes")
               color: root.fgColor
               font.family: root.fontFamily
               font.pixelSize: 14
@@ -2103,6 +2314,33 @@ Item {
                   color: root.mutedColor
                   font: parent.font
                 }
+              }
+            }
+
+            Text {
+              visible: root.modal === "history"
+              width: parent.width
+              wrapMode: Text.Wrap
+              textFormat: Text.PlainText
+              text: root.historyEntries.length ? strings.t("history.hint") : strings.t("history.none")
+              color: root.mutedColor
+              font.family: root.fontFamily
+              font.pixelSize: 11
+            }
+            ListView {
+              id: historyView
+              visible: root.modal === "history" && root.historyEntries.length > 0
+              width: parent.width
+              height: visible ? Math.min(contentHeight, modalPanel.parent.height - 2 * root.pad - 36 - 60) : 0
+              clip: true
+              spacing: 2
+              boundsBehavior: Flickable.StopAtBounds
+              model: root.historyEntries
+              delegate: LinkRow {
+                required property var modelData
+                width: historyView.width
+                label: modelData.name
+                onClicked: root.restoreSnapshot(modelData.path)
               }
             }
 
@@ -2376,6 +2614,7 @@ Item {
             ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.barIcon"); key: "barIcon" }
             ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("dots"); key: "dots" }
             ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.narrow"); key: "narrow" }
+            ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.wordCount"); key: "wordCount" }
             ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.hideOnBlur"); key: "hideOnBlur" }
             ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.newOnOpen"); key: "newOnOpen" }
             ToggleRow { visible: root.settingsTab === "prefs"; label: strings.t("pref.confirmClose"); key: "confirmClose" }
@@ -2385,6 +2624,7 @@ Item {
             LinkRow { visible: root.settingsTab === "general"; label: strings.t("newNote"); onClicked: { root.settingsOpen = false; root.newTab(false); Qt.callLater(root.focusMain) } }
             LinkRow { visible: root.settingsTab === "general"; label: strings.t("newDrawing"); onClicked: { root.settingsOpen = false; root.newTab(true); Qt.callLater(root.focusMain) } }
             LinkRow { visible: root.settingsTab === "general"; label: strings.t("notes"); onClicked: root.showNotes() }
+            LinkRow { visible: root.settingsTab === "general"; label: strings.t("history"); onClicked: root.showHistory() }
             LinkRow {
               visible: root.settingsTab === "general"
               label: root.cleanupResult || (root.cleanupConfirm ? strings.t("cleanupConfirm") : strings.t("cleanup"))
