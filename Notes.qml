@@ -1045,9 +1045,9 @@ Item {
 
   // ---- Shortcut (Preferences) ---------------------------------------------------
   // The key that toggles the notes lives in Hyprland's bindings.lua. Change
-  // captures the next key combination pressed here, checks it isn't taken, and
-  // rewrites only the Omanotes line (backed up first; restored if Hyprland
-  // reports a new config error).
+  // captures the next key combination pressed here; shortcut.sh checks it isn't
+  // taken and rewrites only the Omanotes line (backed up first; restored if
+  // Hyprland reports a new config error).
   readonly property string bindingsPath: home + "/.config/hypr/bindings.lua"
   property string shortcut: ""       // as written in bindings.lua, e.g. "SUPER + Z"; "" when not found
   property bool keyCapture: false
@@ -1099,24 +1099,8 @@ Item {
     if (combo === shortcut) { keyStatus = ""; return }
     pendingShortcut = combo
     keyStatus = strings.t("key.saving")
-    shortcutProc.command = ["sh", "-c",
-      'f="$1"; id="$2"; combo="$3"; mask="$4"; key="$5"\n'
-      + '[ -f "$f" ] || exit 4\n'
-      // Taken by another binding? (ours is described as "Notes")
-      + 'other=$(hyprctl binds -j | jq -r --argjson m "$mask" --arg k "$key" \'.[] | select(.modmask == $m and (.key | ascii_downcase) == ($k | ascii_downcase)) | (if (.description // "") != "" then .description else .dispatcher end)\' | grep -vx Notes | head -1)\n'
-      + '[ -n "$other" ] && { echo "$other"; exit 3; }\n'
-      + 'before=$(hyprctl configerrors)\n'
-      + 'stamp=$(date +%s); cp -- "$f" "$f.bak.$stamp" || exit 5\n'
-      + 'if grep -qE "^[[:space:]]*o\\\\.bind\\\\(.*toggle $id" "$f"; then\n'
-      + '  sed -i -E "/^[[:space:]]*o\\.bind\\(.*toggle $id/ s/o\\.bind\\(\"[^\"]*\"/o.bind(\"$combo\"/" "$f"\n'
-      + 'else\n'
-      + '  printf \'\\n-- Omanotes\\no.bind("%s", "Notes", "omarchy-shell shell toggle %s \\047{}\\047")\\n\' "$combo" "$id" >> "$f"\n'
-      + 'fi\n'
-      + 'hyprctl reload >/dev/null; sleep 0.3\n'
-      + 'after=$(hyprctl configerrors)\n'
-      + 'if [ "$after" != "$before" ]; then cp -- "$f.bak.$stamp" "$f"; hyprctl reload >/dev/null; echo "$after" | head -1; exit 2; fi\n'
-      + 'echo "$f.bak.$stamp"',
-      "sh", bindingsPath, pluginId, combo, String(mask), key]
+    // shortcut.sh sits beside this file (no shell code inside a JavaScript string).
+    shortcutProc.command = ["sh", String(Qt.resolvedUrl("shortcut.sh")).replace(/^[a-z]+:\/\//, ""), bindingsPath, pluginId, combo, String(mask), key]
     shortcutProc.running = true
   }
 
