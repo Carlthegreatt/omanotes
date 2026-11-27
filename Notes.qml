@@ -1697,7 +1697,7 @@ Item {
 
   // ---- Geometry ------------------------------------------------------------
   // The window is an ordinary floating Hyprland window (float + pin via the
-  // rule in ~/.config/hypr/looknfeel.lua), so Hyprland moves and resizes it.
+  // rule placementLua() sends before each opening), so Hyprland moves and resizes it.
   // These dispatches only restore what was saved and keep its rounding in step.
   readonly property string target: 'window = "title:^carl-notes$"'
   property bool mapped: false
@@ -1716,7 +1716,8 @@ Item {
         + 'local y = math.floor(math.max(0, math.min(' + settings.y + ' - m.y, mh - ' + winH + ')))\n'
         + 'rule.move = { tostring(x), tostring(y) }\n'
       : 'rule.center = true\n'
-    return 'local rule = { match = { title = "^carl-notes$" }, rounding = ' + radius + ' }\n'
+    // float/pin/look live here so the plugin works with no config edits; "popin 100%" never scales, so opening is a plain fade.
+    return 'local rule = { match = { title = "^carl-notes$" }, float = true, pin = true, border_size = 0, no_shadow = true, animation = "popin 100%", rounding = ' + radius + ' }\n'
       + place
       + 'if _G.carl_notes_rule then _G.carl_notes_rule:set_enabled(false) end\n'
       + '_G.carl_notes_rule = hl.window_rule(rule)\n'

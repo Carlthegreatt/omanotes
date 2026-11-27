@@ -1,7 +1,7 @@
 #!/bin/sh
-# Omanotes setup: adds the Super+Z key and the window rule to your Hyprland
-# config, then reloads it. Run once after `omarchy plugin add`; running it again
-# skips what is already there. Each file it changes is backed up first as
+# Omanotes setup (optional): adds the Super+Z key to your Hyprland config, then
+# reloads it. The window needs no rule; the plugin sets that up itself. Running
+# it again skips a key already there. Each file it changes is backed up first as
 # <file>.bak.<time>, the way Omarchy's own tools do.
 set -eu
 
@@ -37,16 +37,6 @@ else
   add bindings.lua "io.github.carlthegreatt.omanotes" '-- Omanotes. SUPER+Z is free by default.
 o.bind("SUPER + Z", "Notes", "omarchy-shell shell toggle io.github.carlthegreatt.omanotes '"'"'{}'"'"'")'
 fi
-
-add looknfeel.lua "carl-notes" '-- Omanotes: a floating window pinned to every workspace. The plugin sets its
--- position and rounding itself just before each opening.
-o.window({ title = "^carl-notes$" }, {
-  float = true,
-  pin = true,
-  border_size = 0,
-  no_shadow = true,
-  animation = "popin 100%", -- never scales, so opening and hiding is a plain fade
-})'
 
 if command -v hyprctl >/dev/null 2>&1; then
   hyprctl reload >/dev/null

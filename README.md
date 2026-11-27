@@ -76,36 +76,20 @@ other windows on every workspace, and leaves the apps behind it clickable.
 
 ```sh
 omarchy plugin add https://github.com/Carlthegreatt/omanotes --enable
-sh ~/.config/omarchy/plugins/io.github.carlthegreatt.omanotes/setup.sh
 ```
 
-`setup.sh` adds the Super+Z key and the window rule below to your Hyprland
-config (backing up each file it changes as `<file>.bak.<time>`), skips anything
-already there, and leaves the key alone if Super+Z is taken. To do it by hand
-instead:
+That's all it needs; no config file is changed. To open it, pick one:
 
-`~/.config/hypr/bindings.lua`:
+- **A key:** run the line below for Super+Z, or open the notes once and choose
+  one in Settings › Preferences › Shortcut. Either backs up `bindings.lua`
+  as `bindings.lua.bak.<time>` first, and Super+Z is left alone if it's taken.
 
-```lua
--- Omanotes. SUPER+Z is free by default.
-o.bind("SUPER + Z", "Notes", "omarchy-shell shell toggle io.github.carlthegreatt.omanotes '{}'")
-```
+  ```sh
+  sh ~/.config/omarchy/plugins/io.github.carlthegreatt.omanotes/setup.sh
+  ```
 
-`~/.config/hypr/looknfeel.lua` (or any file your `hyprland.lua` loads):
-
-```lua
--- Omanotes: a floating window pinned to every workspace. The plugin sets its
--- position and rounding itself just before each opening.
-o.window({ title = "^carl-notes$" }, {
-  float = true,
-  pin = true,
-  border_size = 0,
-  no_shadow = true,
-  animation = "popin 100%", -- never scales, so opening and hiding is a plain fade
-})
-```
-
-Check the config with `hyprctl reload && hyprctl configerrors`.
+- **The bar icon:** `omarchy bar put io.github.carlthegreatt.omanotes`.
+- **A command:** `omarchy-shell shell toggle io.github.carlthegreatt.omanotes '{}'`.
 
 It uses `wl-paste` (wl-clipboard) and `magick` (ImageMagick) for pictures;
 Omarchy ships both.
@@ -116,10 +100,10 @@ Omarchy ships both.
 omarchy plugin remove io.github.carlthegreatt.omanotes
 ```
 
-Then delete the two Omanotes blocks from `~/.config/hypr/bindings.lua` and
-`~/.config/hypr/looknfeel.lua` (or restore the `.bak.<time>` copies
-`setup.sh` made). Your notes stay in `~/Documents/Notes/Scratchpad` until you
-delete that folder.
+If you added a key, delete the Omanotes line from `~/.config/hypr/bindings.lua`.
+Older versions also added an Omanotes window rule to
+`~/.config/hypr/looknfeel.lua`; it's no longer needed and can go too. Your
+notes stay in `~/Documents/Notes/Scratchpad` until you delete that folder.
 
 ## Use
 

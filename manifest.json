@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "io.github.carlthegreatt.omanotes",
   "name": "Omanotes",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "author": "Carlthegreatt",
   "license": "MIT",
-  "description": "A minimal, glassy scratch pad for Omarchy: Markdown note tabs with checklists, links, reminders and history, canvas tabs for drawing, screenshots with text reading, find and replace, a bar icon, capture from scripts, and safe saving. Toggled with Super+Z.",
+  "description": "A minimal, glassy scratch pad for Omarchy: Markdown note tabs with checklists, links, reminders and history, canvas tabs for drawing, screenshots with text reading, find and replace, a bar icon, capture from scripts, and safe saving. No config changes needed.",
   "kinds": [
     "overlay",
     "bar-widget",
