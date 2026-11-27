@@ -41,7 +41,7 @@ Item {
 
   // x/y < 0 means "centre on the screen".
   readonly property var defaults: ({ fontSize: 16, opacity: 0.55, radius: 14, dots: true, toolbar: false, theme: "auto", x: -1, y: -1, w: 760, h: 480,
-                                      hideOnBlur: false, newOnOpen: false, narrow: false, confirmClose: true, autoClean: false, lastClean: 0, barIcon: true, wordCount: false, penCustom: "" })
+                                      hideOnBlur: true, newOnOpen: true, narrow: false, confirmClose: true, autoClean: false, lastClean: 0, barIcon: true, wordCount: false, penCustom: "" })
   readonly property int minW: 360
   readonly property int pad: 28     // one inset for tabs, text and the dot grid, on every side
   readonly property int minH: 220

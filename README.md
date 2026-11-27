@@ -145,12 +145,12 @@ up, open the notes folder, reset the window, guide and welcome tour.
 **Preferences**: the shortcut, font size, background opacity, corner rounding,
 theme (Omarchy, dark or light), and switches for:
 
-- Show icon in the bar
+- Show icon in the bar (on by default)
 - Word count
-- Dot grid
+- Dot grid (on by default)
 - Narrow text column (at most 720px wide, centred)
-- Hide when clicking outside (a click anywhere else hides it, like Omarchy's popups)
-- Start a new note on open (an empty tab already open is reused)
+- Hide when clicking outside (on by default; a click anywhere else hides it, like Omarchy's popups)
+- Start a new note on open (on by default; an empty tab already open is reused)
 - Ask before closing a tab (on by default)
 - Clean up old files weekly (the Clean up action, run automatically)
 
